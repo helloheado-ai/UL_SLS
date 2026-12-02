@@ -13,8 +13,14 @@ and channel model, receiver SINR, link abstraction, HARQ, OLLA and KPIs.
 For one seed, the uplink and downlink simulators see the same drop.
 
 - **Plan and milestones:** [`docs/plan.md`](docs/plan.md)
-- **Status:** M0 (skeleton) done: uplink scenario configuration and the
-  uplink view of a drop, which reproduces the `nrsls` drop bit for bit.
+- **M0 (skeleton):** uplink scenario configuration and the uplink view of
+  a drop, which reproduces the `nrsls` drop bit for bit.
+- **M1 (uplink large scale):** TS 38.213 PUSCH open-loop power control,
+  power headroom, full-load uplink geometry and interference over thermal,
+  multi-drop driver. Dense Urban A, P0 = -86 dBm, alpha = 0.9: UL geometry
+  p5 / p50 / p95 -0.6 / 2.3 / 4.8 dB, median IoT 18.3 dB; see
+  [`docs/results-m1.md`](docs/results-m1.md)
+  (`python examples/ul_geometry.py`).
 
 ## Install and test
 

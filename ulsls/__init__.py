@@ -7,7 +7,8 @@ abstraction, HARQ, link adaptation and KPIs.  See docs/plan.md.
 Packages
 --------
 config   uplink scenario: an nrsls scenario + UE power, gNB NF, PUSCH power control
-engine   the uplink view of one large-scale drop
+power    TS 38.213 PUSCH power control
+engine   the uplink view of one drop; full-load UL geometry and IoT
 """
 
 from .config.ul_scenario import (ALPHA_VALUES, PUSCHPowerControl,
