@@ -15,12 +15,24 @@ For one seed, the uplink and downlink simulators see the same drop.
 - **Plan and milestones:** [`docs/plan.md`](docs/plan.md)
 - **M0 (skeleton):** uplink scenario configuration and the uplink view of
   a drop, which reproduces the `nrsls` drop bit for bit.
-- **M1 (uplink large scale):** TS 38.213 PUSCH open-loop power control,
-  power headroom, full-load uplink geometry and interference over thermal,
-  multi-drop driver. Dense Urban A, P0 = -86 dBm, alpha = 0.9: UL geometry
-  p5 / p50 / p95 -0.6 / 2.3 / 4.8 dB, median IoT 18.3 dB; see
-  [`docs/results-m1.md`](docs/results-m1.md)
-  (`python examples/ul_geometry.py`).
+- **M1 (uplink large scale):** TS 38.213 PUSCH power control, power
+  headroom, full-load uplink geometry and IoT; see
+  [`docs/results-m1.md`](docs/results-m1.md).
+- **M2 (full-buffer SU-MIMO):** TS 38.211 2/4-port TPMI codebooks, SRS-based
+  rank / TPMI / MCS selection, power-aware PF scheduler, gNB MMSE-IRC
+  against the UEs actually scheduled in other cells, MIESM, HARQ, OLLA.
+  Dense Urban A 4x32: 10.35 bit/s/Hz cell SE, 0.53 at the 5th percentile
+  (TR 37.910: 9.88 / 9.23 and 0.42 / 0.43); 2x32: 7.94 / 0.47 (7.31 / 7.53
+  and 0.37 / 0.34).
+- **M3 (realism):** LS SRS estimation at the TS 38.213 SRS power, non-codebook
+  PUSCH (UE-side SVD + SRI), coherence subsets, Rel-16 full power. LS SRS
+  costs 2-4 % cell SE; non-coherent UEs lose 9-10 %.
+- **M4 (UL MU-MIMO):** partner pairing per allocation on the SRS channels,
+  joint MMSE-IRC: +23 % cell SE, +19 % at the 5th percentile (LS SRS); see
+  [`docs/results-m2-m4.md`](docs/results-m2-m4.md).
+- **M5 (traffic and tools):** FTP model 3 with UPT
+  ([`docs/results-m5-ftp.md`](docs/results-m5-ftp.md)), the `run_ul_sls.py`
+  command line, and a usage guide, [`docs/guide.md`](docs/guide.md).
 
 ## Install and test
 

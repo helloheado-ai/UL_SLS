@@ -330,6 +330,11 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                     bias = var * np.real(np.einsum("fij,fij->f", np.conj(linv_avg[c]),
                                                    linv_avg[c]))
                     g_hs = g_hs - bias[:, None, None] * np.eye(n_u)
+                    # back to positive semidefinite: a negative eigenvalue
+                    # (noise larger than the signal in a direction) is none
+                    ev, evec = np.linalg.eigh(g_hs)
+                    g_hs = (evec * np.maximum(ev, 0.0)[:, None, :]) @ np.conj(
+                        np.swapaxes(evec, -1, -2))
                 if fb.precoding == "noncodebook":
                     v = ue_precoders(gram(h_true), n_u)            # UE side, CSI-RS
                     pre = select_noncodebook(g_hs, v, psd_ref, max_rank)

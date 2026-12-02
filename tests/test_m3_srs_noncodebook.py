@@ -71,3 +71,10 @@ def test_sinr_from_gram_matches_channel_form():
 def test_ls_rank_not_stuck_at_four():
     r = _run(srs_estimation="ls")
     assert r.rank_hist[3] < 1.0 or r.mean_rank < 4
+
+
+def test_ls_srs_link_adaptation_converges():
+    """With the noise bias removed the estimate must not be optimistic:
+    the first-transmission BLER stays near the OLLA target."""
+    r = _run(srs_estimation="ls")
+    assert r.bler_first < 0.25
