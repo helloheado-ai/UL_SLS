@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ulsls"
+version = "0.1.0"
+description = "NR uplink system-level simulator for uplink MIMO, built on the nrsls downlink simulator"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.24",
+    # NR downlink SLS: layout, antennas, TR 38.901 propagation and channels,
+    # MMSE-IRC SINR, L2S, HARQ, OLLA, KPIs; pinned to a commit of
+    # helloheado-ai/NR_DL_SLS (it pins nrdlsim in turn)
+    "nrsls @ git+https://github.com/helloheado-ai/NR_DL_SLS.git@5c7b05b208cb0f4e13be34d679ff3de0637d1d68",
+]
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.6"]
+test = ["pytest>=7", "scipy>=1.10"]
+
+[tool.setuptools.packages.find]
+include = ["ulsls*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
