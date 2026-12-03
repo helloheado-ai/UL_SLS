@@ -236,12 +236,20 @@ def _qpsk(bits):
     return ((1 - 2 * bits[..., 0]) + 1j * (1 - 2 * bits[..., 1])) / np.sqrt(2)
 
 
-def detect_llrs(cfg: LinkConfig, h, h_est, mse, noise, noise_var, syms, rng):
+L2S_CE_WEIGHTS = (1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
+
+
+def detect_llrs(cfg: LinkConfig, h, h_est, mse, noise, noise_var, syms, rng,
+                snr_out: list | None = None):
     """Code-bit LLRs (positive = 0) of the data on symbols ``syms``.
 
     ``h``, ``h_est`` (B, L, K, R); ``mse`` (L, K) or None (ideal); returns
     (2 * len(syms) * K, B), bits in order symbol, subcarrier / DFT input,
-    (I, Q).
+    (I, Q).  ``snr_out``: append, for each weight kappa of
+    ``L2S_CE_WEIGHTS``, the bit SINRs the system simulator's abstraction
+    would use (same shape): the ideal per-subcarrier SINR s = |h|^2 / N0,
+    degraded by the scaled LMMSE error variance m' = kappa m of the symbol
+    to s (1 - m') / (1 + m' s / N_rx), then DFT-s-OFDM's mu / (1 - mu).
     """
     b, _, k, _ = h.shape
     bits = rng.integers(0, 2, size=(b, len(syms), k, 2))   # scrambled bits
@@ -269,6 +277,20 @@ def detect_llrs(cfg: LinkConfig, h, h_est, mse, noise, noise_var, syms, rng):
     l_i = 2 * np.sqrt(2) * sinr * dh.real
     l_q = 2 * np.sqrt(2) * sinr * dh.imag
     llr = np.stack([l_i, l_q], axis=-1) * (1 - 2 * bits)    # descramble
+    if snr_out is not None:
+        st = np.sum(np.abs(hs) ** 2, axis=3) / noise_var          # (b, n, k)
+        m = (np.zeros(len(syms)) if mse is None else mse[syms].mean(axis=1))
+        m = m[None, :, None]
+        nr = h.shape[3]
+        per_w = []
+        for kap in L2S_CE_WEIGHTS:
+            mm = np.minimum(kap * m, 0.95)
+            sd_ = st * (1 - mm) / (1 + mm * st / nr)
+            if cfg.waveform == "dfts":
+                mu_ = (sd_ / (1 + sd_)).mean(axis=2, keepdims=True)
+                sd_ = np.broadcast_to(mu_ / (1 - mu_), sd_.shape)
+            per_w.append(np.repeat(sd_[..., None], 2, axis=-1).reshape(b, -1).T)
+        snr_out.append(per_w)
     return llr.reshape(b, -1).T
 
 
@@ -319,8 +341,10 @@ def _grid(snr_db, si):
 
 
 def simulate_point(cfg: LinkConfig, schemes: Sequence[PUSCHScheme],
-                   snr_db, h, ch, noise, rng):
-    """Block errors of one channel batch, per scheme a list over its grid."""
+                   snr_db, h, ch, noise, rng, pred: list | None = None):
+    """Block errors of one channel batch, per scheme a list over its grid.
+    ``pred``: per scheme an array to which the BLER predicted by the
+    link-to-system abstraction (summed over the batch) is added."""
     b = h.shape[0]
     err = []
     for si, sc in enumerate(schemes):
@@ -338,22 +362,44 @@ def simulate_point(cfg: LinkConfig, schemes: Sequence[PUSCHScheme],
                 filt = ce_filters(cfg, sc, ch, nv)
                 he = estimate_channel(cfg, sc, filt, hh, nz, nv)
                 mse = filt.mse
-            llrs = [detect_llrs(cfg, hh, he, mse, nz, nv, list(ds), rng)
+            snrs = [] if pred is not None else None
+            llrs = [detect_llrs(cfg, hh, he, mse, nz, nv, list(ds), rng, snrs)
                     for ds in sc.data_symbols()]
+            if pred is not None:
+                for wi in range(len(L2S_CE_WEIGHTS)):
+                    pred[si][wi, qi] += predicted_bler(
+                        cp, idx, [x[wi] for x in snrs]).sum()
             full = derate_match(cp, llrs, idx)
             ok = decode_bp(code, full, cp.k_prime, cfg.max_iter)
             err[si][qi] = b - int(ok.sum())
     return err
 
 
+def predicted_bler(cp, idx, snrs) -> np.ndarray:
+    """(B,) BLER the MIB abstraction predicts from each realisation's bit
+    SINRs ``snrs`` (one (E, B) array per transmission)."""
+    from .l2s import bit_mi, cb_bler
+    acc = np.zeros((cp.n, snrs[0].shape[1]))
+    for i, s in zip(idx, snrs):
+        np.add.at(acc, i, s)
+    rho = bit_mi(acc).sum(axis=0) / cp.k_prime
+    fill = cp.k_prime / sum(i.size for i in idx)
+    return np.array([cb_bler(r, cp.k_prime, fill) for r in rho])
+
+
 def simulate_bler(cfg: LinkConfig, schemes: Sequence[PUSCHScheme],
-                  snr_db, n_tb: int, seed: int = 1, batch: int = 200) -> list:
+                  snr_db, n_tb: int, seed: int = 1, batch: int = 200,
+                  predict: bool = False) -> list:
     """BLER of each scheme, the same channel and noise realisations for
     every scheme (common random numbers).  ``snr_db`` is one grid for all
-    schemes or a list of grids, one per scheme."""
+    schemes or a list of grids, one per scheme.  ``predict``: also the
+    BLER predicted by the link-to-system abstraction, in
+    ``extra['l2s_bler']``, one row per weight of ``L2S_CE_WEIGHTS``."""
     rng = np.random.default_rng(seed)
     L = max(s.total_symbols for s in schemes)
     err = [np.zeros(len(_grid(snr_db, i)), int) for i in range(len(schemes))]
+    pred = ([np.zeros((len(L2S_CE_WEIGHTS), len(_grid(snr_db, i))))
+             for i in range(len(schemes))] if predict else None)
     done = 0
     while done < n_tb:
         bsz = min(batch, n_tb - done)
@@ -361,7 +407,7 @@ def simulate_bler(cfg: LinkConfig, schemes: Sequence[PUSCHScheme],
         noise = (rng.standard_normal(h.shape)
                  + 1j * rng.standard_normal(h.shape)) / np.sqrt(2)
         for e, add in zip(err, simulate_point(cfg, schemes, snr_db, h, ch,
-                                              noise, rng)):
+                                              noise, rng, pred)):
             e += add
         done += bsz
     out = []
@@ -372,7 +418,8 @@ def simulate_bler(cfg: LinkConfig, schemes: Sequence[PUSCHScheme],
                              np.full(len(grid), done),
                              (cfg.tbs + (24 if cfg.tbs > 3824 else 16))
                              / (e * sc.n_occasions),
-                             sc.dmrs_overhead, cp.zc))
+                             sc.dmrs_overhead, cp.zc,
+                             extra=({"l2s_bler": pred[si] / done} if predict else {})))
     return out
 
 

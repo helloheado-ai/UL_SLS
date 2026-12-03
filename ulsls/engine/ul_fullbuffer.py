@@ -41,7 +41,7 @@ from dataclasses import dataclass, field, replace
 from typing import Optional
 
 import numpy as np
-from nrdlsim import tbs as tbs_mod
+from nrdlsim import mcs_tables, tbs as tbs_mod
 from nrsls.engine.link import decode_tb, make_tb
 from nrsls.engine.simulator import parallel_map
 from nrsls.mac.link_adaptation import LinkAdaptation
@@ -52,6 +52,7 @@ from ..config.ul_scenario import ULScenarioConfig
 from ..power.pusch_pc import pusch_power_dbm, tpc_command, tpc_update
 from ..phy.precoding import (gram, select_noncodebook, select_precoder, sinr_from_gram,
                               ue_precoders)
+from .coverage import MCS_TABLE as cov_mcs_table, CoverageLink
 from .drop import generate_ul_drop
 from .geometry import equal_share_rbs, pc_pathloss_db, ul_geometry
 
@@ -122,6 +123,12 @@ class ULFullBufferConfig:
     dmrs_re_per_rb: int = 24         # 1 + 1 additional DM-RS symbol, type 1
     iot_forget: float = 0.1          # EWMA weight of the cell's interference covariance
     link_batch: int = 128
+    # coverage mode (ulsls.engine.coverage): a UE whose predicted SINR on
+    # its grant is below coverage_sinr_db sends with this link-level scheme
+    # (e.g. 'Rep x2, pos1', 'Long 28, 2 DM-RS', '1 slot, pos1'); None: off.
+    # Needs 1-port UEs and SU-MIMO.
+    coverage_scheme: Optional[str] = None
+    coverage_sinr_db: float = -3.0
 
 
 @dataclass
@@ -155,6 +162,13 @@ class ULFullBufferResult:
     tpc_f_db: np.ndarray = field(default_factory=lambda: np.zeros(0))
     tpc_cmd_hist: tuple = ()
     pusch_sinr_db: np.ndarray = field(default_factory=lambda: np.zeros(0))  # per UE, mean measured
+    # coverage mode
+    coverage_ue: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))
+    coverage_tx: int = 0             # first transmissions in coverage mode
+    coverage_bler_first: float = 0.0
+    coverage_residual: float = 0.0   # TBs lost after harq_max_tx transmissions
+    coverage_mean_tbs: float = 0.0
+    coverage_mean_rbs: float = 0.0
 
 
 def _links(cg: np.ndarray, serving: np.ndarray, k: int) -> np.ndarray:
@@ -308,6 +322,21 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                            fast_gain=fb.olla_fast_gain, fast_samples=fb.olla_fast_samples)
     served = [np.nonzero(serving == c)[0] for c in range(n_cells)]
 
+    cov = None
+    if fb.coverage_scheme:
+        if n_u != 1 or fb.mu_mimo:
+            raise ValueError("coverage mode needs 1-port UEs and SU-MIMO")
+        cov = CoverageLink(fb.coverage_scheme, n_s, scs, base.carrier_freq_hz,
+                           fb.target_bler)
+        la_cov = LinkAdaptation(n_ue, fb.mcs_table, fb.target_bler, n_re,
+                                fb.olla_step_db, fast_gain=fb.olla_fast_gain,
+                                fast_samples=fb.olla_fast_samples)
+    speed_kmh = speed * 3.6
+    cont = []                                                      # 2nd slot due
+    cov_ue = np.zeros(n_ue, bool)
+    cov_first = cov_nack = cov_lost = 0
+    cov_tbs, cov_rbs = [], []
+
     pending = []                                                   # (avail, u, report)
     report = [None] * n_ue                                         # dict per UE
     harq = []                                                      # pending retx
@@ -402,6 +431,11 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         txs = []                                                    # transmissions
         busy = np.zeros(n_ue, bool)
         free = np.ones((n_cells, n_rbg), bool)
+        for tb in cont:                     # coverage TBs in their next slot
+            free[tb["cell"], tb["rbgs"]] = False
+            busy[tb["ue"]] = True
+            txs.append(tb)
+        cont = []
         still = []
         for tb in harq:
             if tb["due"] <= slot and free[tb["cell"], tb["rbgs"]].all() and not busy[tb["ue"]]:
@@ -443,9 +477,24 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                         sinr_db = sinr_db_mu + 10 * np.log10(psd / psd_before)
                         mrep = rep["mu"]
                         rank, w, l_a, coh = mrep["rank"], mrep["w"], la_mu, mrep["coh"]
-                    tb = make_tb(l_a, u, c, rank, w, False, sinr_db, np.asarray(rbgs),
-                                 rb_per_rbg, n_re, fb.mcs_table, slot,
-                                 psd=psd, p_dbm=p_dbm, loop=l_a)
+                    lin = 10 ** (np.asarray(sinr_db) / 10)
+                    pred_db = 10 * np.log10(max(2 ** np.mean(np.log2(1 + lin)) - 1, 1e-9))
+                    if (cov is not None and sinr_db_mu is None
+                            and pred_db < fb.coverage_sinr_db):
+                        mcs = cov.select_mcs(10 ** ((pred_db - la_cov.offset[u]) / 10),
+                                             m_rb, speed_kmh[u])
+                        tb = cov.new_tb(mcs, m_rb)
+                        tb.update(ue=u, cell=c, rbgs=np.asarray(rbgs), rank=1, w=w,
+                                  w_per_f=False, info=mcs_tables.get_mcs(mcs, cov_mcs_table),
+                                  ntx=0, due=slot, psd=psd, p_dbm=p_dbm, loop=la_cov)
+                        cov_ue[u] = True
+                        if meas:
+                            cov_tbs.append(tb["bits"])
+                            cov_rbs.append(m_rb)
+                    else:
+                        tb = make_tb(l_a, u, c, rank, w, False, sinr_db, np.asarray(rbgs),
+                                     rb_per_rbg, n_re, fb.mcs_table, slot,
+                                     psd=psd, p_dbm=p_dbm, loop=l_a)
                     busy[u] = True
                     if ftp:
                         tb["payload"] = int(min(tb["bits"], unsched[u]))
@@ -501,10 +550,23 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
             if len(own_g[c]) > 1:
                 r_u = r_u + own[c][fm] - g_self @ np.conj(np.swapaxes(g_self, -1, -2))
             g = whitening(r_u) @ g_self
-            first = tb["ntx"] == 0
             sinr_rx = mmse_sinr(g)
-            ok = decode_tb(tb, None, fm, rbg_f, nrb_f, rng, sinr=sinr_rx)
-            if first:
+            if tb.get("cov"):
+                cov.add_part(tb, np.maximum(sinr_rx[:, 0], 0.0), nrb_f[fm].astype(float),
+                             speed_kmh[u])
+                if tb["part"] < cov.n_slots:
+                    cont.append(tb)                    # decoded after its last slot
+                    continue
+                first = tb["ntx"] == 0
+                ok = bool(rng.random() > cov.finish(tb))
+                if meas:
+                    cov_first += first
+                    cov_nack += first and not ok
+                    cov_lost += (not ok) and tb["ntx"] >= fb.harq_max_tx
+            else:
+                first = tb["ntx"] == 0
+                ok = decode_tb(tb, None, fm, rbg_f, nrb_f, rng, sinr=sinr_rx)
+            if first and not tb.get("cov"):
                 # gNB PUSCH SINR measurement (DM-RS): the sum over layers of
                 # the post-IRC SINR, averaged over the band, which tracks the
                 # received power whatever the rank
@@ -537,7 +599,7 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
             ru_all += used.size
         rate = np.zeros(n_ue)
         for tb in txs:
-            if tb["ntx"] == 1:
+            if tb["ntx"] == 1 and tb.get("part", 0) == 0:   # not mid-transmission
                 rate[tb["ue"]] += tb["bits"]
         pf_avg += (rate - pf_avg) / fb.pf_window_slots
 
@@ -566,6 +628,11 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         files_open=sum(f[2] for fl in files for f in fl) if ftp else 0,
         tpc_f_db=f_cl.copy(),
         pusch_sinr_db=np.where(s_cnt > 0, s_sum / np.maximum(s_cnt, 1), np.nan),
+        coverage_ue=cov_ue, coverage_tx=cov_first,
+        coverage_bler_first=cov_nack / max(cov_first, 1),
+        coverage_residual=cov_lost / max(cov_first, 1),
+        coverage_mean_tbs=float(np.mean(cov_tbs)) if cov_tbs else 0.0,
+        coverage_mean_rbs=float(np.mean(cov_rbs)) if cov_rbs else 0.0,
         tpc_cmd_hist=tuple(float(np.mean(np.array(tpc_log) == x)) if tpc_log else 0.0
                            for x in sorted(set((-4.0, -1.0, 0.0, 1.0, 3.0, 4.0)))))
 
@@ -745,6 +812,19 @@ def aggregate(res: list) -> dict:
                    tpc_f_db_p50=float(np.percentile(f, 50)),
                    tpc_f_db_p95=float(np.percentile(f, 95)),
                    tpc_cmd_hist=np.mean([r.tpc_cmd_hist for r in res], axis=0).tolist())
+    cu = np.concatenate([r.coverage_ue for r in res])
+    if cu.size and cu.any():
+        n_tx = sum(r.coverage_tx for r in res)
+        w = [r.coverage_tx / max(n_tx, 1) for r in res]
+        out.update(
+            coverage_ue_share=float(cu.mean()),
+            coverage_ue_se_mean=float(ue_se[cu].mean()),
+            coverage_ue_se_p5=float(np.percentile(ue_se[cu], 5)),
+            coverage_ue_se_p50=float(np.percentile(ue_se[cu], 50)),
+            coverage_bler_first=float(np.dot(w, [r.coverage_bler_first for r in res])),
+            coverage_residual=float(np.dot(w, [r.coverage_residual for r in res])),
+            coverage_mean_tbs=float(np.dot(w, [r.coverage_mean_tbs for r in res])),
+            coverage_mean_rbs=float(np.dot(w, [r.coverage_mean_rbs for r in res])))
     upt = np.concatenate([r.file_upt_bps for r in res])
     out["resource_utilization"] = float(np.mean([r.resource_utilization for r in res]))
     if any(r.files_counted for r in res):

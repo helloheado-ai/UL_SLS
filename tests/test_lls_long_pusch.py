@@ -132,3 +132,73 @@ def test_link_level_ordering():
     # two slots carry twice the energy: ~3 dB, so one slot fails at -8 dB
     assert b["1 slot, pos1"] > 0.5
     assert b["Rep x2, pos1"] < 0.4 and b["Long 28, 4 DM-RS"] < 0.4
+
+
+# ----------------------------------------------------------------------------
+# link-to-system abstraction and coverage mode
+# ----------------------------------------------------------------------------
+
+def test_bit_mi_limits():
+    from ulsls.lls.l2s import bit_mi
+    assert bit_mi(1e-4) < 1e-3
+    assert bit_mi(100.0) > 0.999
+    # BI-AWGN capacity 0.5 at Es/N0 = -2.82 dB (LLR mean 4 Es/N0); a QPSK
+    # bit at symbol SINR s has LLR mean 2 s, i.e. Es/N0 = s / 2: +0.19 dB
+    assert abs(bit_mi(10 ** (0.19 / 10)) - 0.5) < 0.01
+    assert np.all(np.diff(bit_mi(np.logspace(-3, 1, 50))) > 0)
+
+
+def test_l2s_calibration_is_monotone():
+    from ulsls.lls.l2s import cb_bler
+    b = [cb_bler(r, 1080, 0.19) for r in (0.9, 1.1, 1.2, 1.4)]
+    assert b[0] > 0.9 and b[-1] < 0.01
+    assert all(x > y for x, y in zip(b, b[1:]))
+    # shorter blocks need more information per bit
+    assert cb_bler(1.2, 120, 0.3) > cb_bler(1.2, 3840, 0.3)
+
+
+def test_coverage_link_mcs_and_tbs():
+    from ulsls.engine.coverage import CoverageLink
+    rep = CoverageLink("Rep x2, pos1", 4, 30e3, 3.5e9)
+    lng = CoverageLink("Long 28, 2 DM-RS", 4, 30e3, 3.5e9)
+    one = CoverageLink("1 slot, pos1", 4, 30e3, 3.5e9)
+    assert rep.n_slots == lng.n_slots == 2 and one.n_slots == 1
+    # TBS: repetition from one slot, long PUSCH from all 26 data symbols
+    assert rep.tbs(11, 10) == one.tbs(11, 10) == 1064      # table 3 MCS 11 = R 379/1024
+    assert lng.tbs(11, 10) > 2 * rep.tbs(11, 10)
+    # better SINR, higher MCS; two slots carry a higher MCS than one
+    m = [rep.select_mcs(10 ** (s / 10), 10, 3.0) for s in (-6, -3, 0)]
+    assert m[0] <= m[1] <= m[2] and m[2] > 0
+    assert rep.select_mcs(1.0, 10, 3.0) >= one.select_mcs(1.0, 10, 3.0)
+    # HARQ: a retransmission lowers the BLER
+    tb = rep.new_tb(14, 10)
+    for _ in range(2):
+        rep.add_part(tb, np.array([10 ** (-4 / 10)]), np.ones(1), 3.0)
+    p1 = rep.finish(tb)
+    for _ in range(2):
+        rep.add_part(tb, np.array([10 ** (-4 / 10)]), np.ones(1), 3.0)
+    assert rep.finish(tb) < p1
+
+
+def test_engine_coverage_mode_runs():
+    from nrdlsim.config import CarrierConfig
+    from nrsls.config.scenario import BSAntennaConfig, UEAntenna
+
+    from ulsls import get_ul_preset
+    from ulsls.engine.ul_fullbuffer import ULFullBufferConfig, run_ul_full_buffer_drop
+
+    cfg = get_ul_preset("uma", n_rings=0, ue_per_cell=3,
+                        bs_antenna=BSAntennaConfig(M=4, N=1, P=2, Mp=1, Np=1),
+                        ue_antenna=UEAntenna(), carrier=CarrierConfig(mu=1, n_size_grid=24))
+    out = {}
+    for name in ("Rep x2, pos1", "Long 28, 2 DM-RS"):
+        fb = ULFullBufferConfig(n_slots=24, warmup_slots=4, channel_update_slots=1,
+                                srs_period_slots=4, coverage_scheme=name,
+                                coverage_sinr_db=60.0, max_rank=1)
+        r = run_ul_full_buffer_drop(cfg, fb, np.random.default_rng(5))
+        assert r.coverage_ue.all() and r.coverage_tx > 0
+        assert r.ue_throughput_bps.sum() > 0
+        assert r.coverage_mean_tbs > 0
+        out[name] = r
+    # the same drop: the long PUSCH's TBS counts all 26 data symbols
+    assert out["Long 28, 2 DM-RS"].coverage_mean_tbs > out["Rep x2, pos1"].coverage_mean_tbs

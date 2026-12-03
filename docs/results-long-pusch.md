@@ -36,9 +36,26 @@ over the same two slots?
   It loses nothing at MCS 2, where one slot already sends the whole
   mother codeword. A long PUSCH is 0.4-1.9 dB better than chase
   repetition.
-- In the system-level mapping (UMa at full load, 10 PRB at 23 dBm), the
-  long PUSCH puts 0.5-1.5 % more UEs in coverage than Rel-15 repetition.
-  It adds 0-0.3 % over repetition with DM-RS bundling.
+- **System level** (57-cell UMa, 1T4R, full buffer, real interference,
+  link adaptation and HARQ; the 20 % of UEs whose grants predict a SINR
+  below -3 dB use the coverage scheme):
+  - Cell throughput and the median coverage-UE throughput do not change
+    (within 0.5 % and 3 %).
+  - Each two-slot grant of a coverage-mode UE carries 229-235 bits with
+    the long PUSCH. That is 18-21 % more than Rel-15 repetition (194 bits)
+    and 7-9 % more than repetition with DM-RS bundling (215 bits).
+  - At the bottom of the coverage-UE distribution, the long PUSCH raises
+    the 5th-percentile throughput by 56-64 % over Rel-15 repetition. DM-RS
+    bundling raises it by 29 %. Those percentiles are 16-27 kbit/s, decided
+    by a few dozen deep-edge UEs, so treat the size of the gain as
+    indicative. The share of coverage UEs below 50 kbit/s falls from 11.3 %
+    (repetition) to 9.4-9.5 % (long PUSCH) and 10.6 % (bundled).
+  - Residual BLER after 4 HARQ transmissions: 4.4 % with one slot, 2.7 %
+    with Rel-15 repetition, 1.9 % with bundled repetition, 2.4-2.7 % with
+    the long PUSCH.
+- In the earlier link-budget mapping (UMa at full load, 10 PRB at 23 dBm),
+  the long PUSCH puts 0.5-1.5 % more UEs in coverage than Rel-15
+  repetition, and 0-0.3 % more than repetition with DM-RS bundling.
 
 ## Scenario
 
@@ -171,7 +188,131 @@ Reading:
   the 3 dB of double energy, because the second slot also halves the code
   rate and adds time diversity.
 
-## System-level mapping
+## System-level simulation
+
+The link curves above fix the SNR. In a system, a coverage scheme also
+changes what the scheduler, link adaptation and HARQ do, and how much
+interference the cell-edge UEs see and cause. This section runs the
+schemes inside the UL_SLS slot loop.
+
+### Set-up
+
+| Item | Value |
+| --- | --- |
+| Layout | UMa (TR 38.901): 19 sites x 3 cells, ISD 500 m, wrap-around, 80 % indoor (20 % high-loss O2I), 10 UEs per cell |
+| Carrier | 3.5 GHz, 20 MHz at 30 kHz (51 PRB), RBG of 4 PRB |
+| gNB | 4 receive ports: 2 columns x 2 polarisations of 8-element vertical sub-arrays, MMSE-IRC against the UEs actually scheduled in the 8 strongest other cells (white interference beyond them) |
+| UE | 1 transmit port, P_CMAX 23 dBm, open-loop PC (P0 -86 dBm, alpha 0.9), 3 km/h |
+| Channel | TR 38.901 3-D clustered channel, fast fading re-drawn **every slot** (so the two slots see different channels and different interference) |
+| Traffic, scheduler | Full buffer, power-aware PF over RBGs, SRS every 10 slots (ideal) |
+| Coverage mode | A UE whose grant predicts a wideband SINR below -3 dB sends with the scheme under test; the others use the normal one-slot PUSCH. That is about 20 % of UEs. The grant keeps its RBGs for the scheme's two slots |
+| Coverage link adaptation | QPSK, MCS table 3 (R = 30/1024 to 602/1024), largest TBS with predicted BLER at most 10 %, its own OLLA loop. TBS from one slot for repetition, from all 28 symbols for the long PUSCH (as for TB processing over multiple slots) |
+| HARQ | Up to 4 transmissions, 8-slot RTT. A retransmission repeats the whole scheme with the next RVs and adds to the same buffer |
+| Runs | 8 drops x 400 slots (60 warm-up) per scheme, the same drops and random streams for every scheme. The other 3 schemes ran on the first 4 drops (`results/long_pusch/system/`) |
+
+### Link-to-system abstraction
+
+Each coverage-mode transmission is decoded with a mutual-information-per-bit
+(MIB) abstraction that follows the LDPC circular buffer exactly
+(`ulsls/lls/l2s.py`, `ulsls/engine/coverage.py`):
+
+1. Per slot, the engine gives the post-IRC SINR of each frequency point.
+   The DM-RS estimation error variance of each data symbol (the same LMMSE
+   filters as the link simulator, at the UE's speed and SNR) degrades it.
+   DFT-s-OFDM equalisation then gives one SINR per data symbol.
+2. The symbol's bits go to their circular-buffer positions under the TS
+   38.212 rate matching of the scheme's RVs. A bit sent twice adds its
+   SINRs (chase combining); a new bit adds new information (incremental
+   redundancy).
+3. The decoding metric is the mutual information collected per payload
+   bit, sum J(SINR_bit) / K'. It maps to BLER through curves calibrated on
+   the bit-true decoder under AWGN for 6 block sizes x 8 code rates
+   (`ulsls/lls/data/l2s_calibration.json`).
+
+Validated on the same channel realisations as the bit-true link simulator
+(`results/long_pusch/l2s_validation*.json`):
+
+- With ideal channel estimation the abstraction is within 0.1 dB of the
+  decoder for every scheme, chase combining included.
+- With DM-RS estimation, the analytic error variance alone leaves the
+  abstraction 0.5 dB optimistic. Scaling it by 1.75 (fitted) removes the
+  mean bias, leaving a spread of about 0.25 dB across schemes, speeds and
+  rates. That spread includes about 0.2 dB in the long PUSCH's disfavour
+  at MCS 9 and about 0.5 dB too much penalty for chase repetition at
+  MCS 9.
+
+### Results
+
+UE throughput in kbit/s. Changes are relative to Rel-15 repetition.
+"Coverage UEs" are the UEs that used coverage mode, the same 20 % in every
+run.
+
+| Scheme | Cell throughput (Mbit/s) | All UEs 5th pct | Coverage UEs 5th pct | 10th pct | median | bits per grant | first-tx BLER | residual BLER |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 slot, pos1 | 47.76 | 250 (-2 %) | 17 (+6 %) | 43 (+21 %) | 771 (-2 %) | 96 per slot | 0.247 | 0.044 |
+| Rep x2, pos1 | 47.75 | 253 | 16 | 36 | 788 | 194 | 0.193 | 0.027 |
+| Rep x2, pos1, bundled | 47.93 | 287 (+13 %) | 21 (+29 %) | 45 (+25 %) | 782 (-1 %) | 215 | 0.179 | 0.019 |
+| Long 28, 4 DM-RS | 47.98 | 281 (+11 %) | 27 (+64 %) | 52 (+47 %) | 790 (+0 %) | 229 | 0.211 | 0.024 |
+| Long 28, 3 DM-RS | 47.95 | 286 (+13 %) | 25 (+56 %) | 52 (+47 %) | 762 (-3 %) | 235 | 0.214 | 0.027 |
+
+A paired bootstrap over the 8 drops gives these 90 % intervals for the
+change in the coverage-UE 5th percentile against Rel-15 repetition:
+bundled +13 to +33 %, long 4 DM-RS +44 to +69 %, long 3 DM-RS +33 to +64 %,
+one slot -24 to +18 %. For the median, every interval spans zero
+(about -8 to +3 %).
+
+Share of coverage UEs below a throughput:
+
+| Scheme | < 1 kbit/s | < 10 kbit/s | < 50 kbit/s | mean (kbit/s) |
+| --- | --- | --- | --- | --- |
+| 1 slot, pos1 | 2.1 % | 3.9 % | 11.3 % | 963 |
+| Rep x2, pos1 | 1.9 % | 3.4 % | 11.3 % | 964 |
+| Rep x2, pos1, bundled | 1.2 % | 2.7 % | 10.6 % | 974 |
+| Long 28, 4 DM-RS | 1.5 % | 2.8 % | 9.5 % | 968 |
+| Long 28, 3 DM-RS | 1.6 % | 2.8 % | 9.4 % | 969 |
+
+![Coverage-UE throughput CDF](long-pusch-system-cdf.png)
+
+The 4-drop runs of the other schemes (`results/long_pusch/system/`)
+fall in the same pattern:
+
+- Chase repetition is level with Rel-15 repetition (-2 to -3 %).
+- Repetition with one DM-RS per slot and bundling gains 4-15 %.
+- The long PUSCH with 2 DM-RS gains 34-42 % at the 5th and 10th
+  percentiles, but has the highest residual BLER of the long formats
+  (3.2 %).
+
+Reading:
+
+- **Nothing changes for the system as a whole.** Cell throughput moves by
+  less than 0.5 % and the median coverage UE by at most 3 %. The schemes
+  differ only in how efficiently the 20 % of edge UEs turn their two slots
+  into bits, and those UEs hold few resources.
+- **The long PUSCH carries more bits per grant at the same reliability.**
+  It sends 229-235 bits per two-slot grant against 194 for Rel-15
+  repetition and 215 for bundled repetition. That matches the link level:
+  joint estimation and less DM-RS overhead account for most of it, and
+  bundled repetition gets about half.
+- **The gain shows up at the bottom of the distribution.** The worst-off
+  edge UEs are where a fraction of a dB moves a UE from one MCS step to
+  the next, or from failing to succeeding. Fewer coverage UEs fall below
+  50 kbit/s: 9.4-9.5 % with the long PUSCH against 11.3 % with repetition.
+- **Two slots against one.** One slot with HARQ delivers almost the same
+  bits per slot (96 against 194 per two slots). The two-slot schemes cut
+  its residual BLER from 4.4 % to 1.9-2.7 % and its outage (below
+  10 kbit/s) from 3.9 % to 2.7-3.4 %. That is the coverage benefit of
+  using two slots at all.
+- **The size of the tail gain is uncertain.** The coverage-UE 5th
+  percentile is only 16-27 kbit/s. It is set by a few dozen UEs at the
+  MCS floor and depends on how link adaptation treats them. An earlier
+  run with MCS table 1, whose lowest rate is 120/1024, made the long
+  PUSCH's smallest TB twice repetition's. There, the long PUSCH's 5th
+  percentile came out lower than repetition's
+  (`results/long_pusch/system_mcs_table1/`). Read the direction as robust
+  (the link level, bits per grant and the outage shares all agree) and the
+  +56-64 % as indicative.
+
+## Link-budget mapping onto the SLS geometry
 
 `examples/long_pusch_sls.py` takes the UL large scale of the `system`
 preset: UMa, 3.5 GHz, ISD 500 m, 20 drops, 11,400 UEs, at full load with
@@ -236,6 +377,16 @@ not a different two-slot format.
 - The long PUSCH's TBS follows the repetition reference. A long PUSCH that
   sizes its TBS from all 28 symbols at the same MCS would carry about twice
   the payload instead, which is a throughput trade, not a coverage one.
+  (The system-level run does size the long PUSCH's TBS from all 26 data
+  symbols, with link adaptation choosing the MCS.)
+- System level: full-buffer traffic only, 400 slots per drop and 8 drops.
+  The tail percentiles of the coverage UEs rest on a few hundred UEs, so
+  the bootstrap intervals, not the point values, are the result to quote.
+- System level: the link abstraction's channel-estimation error scale
+  (1.75) is fitted against the link simulator, which leaves about 0.25 dB
+  of spread per scheme. SRS-based scheduling uses ideal SRS, and the
+  -3 dB switch into coverage mode is a fixed threshold, not optimised per
+  scheme.
 
 ## Reproduce
 
@@ -244,8 +395,18 @@ pip install -e ".[lls,plot]"
 python examples/long_pusch_lls.py --out results/long_pusch --n-tb 1000   # ~1.5 h on 4 cores
 python examples/long_pusch_sls.py --drops 20                            # ~3 min
 python examples/long_pusch_plot.py --out docs
+# system level
+python examples/long_pusch_l2s_validation.py --n-tb 300                 # ~20 min
+python examples/long_pusch_system.py --drops 4 --jobs 4 --slots 400     # ~14 min per scheme
+python examples/long_pusch_system.py --drops 4 --jobs 4 --slots 400 --seed 2 \
+    --out results/long_pusch/system_seed2 --schemes "1 slot, pos1;Rep x2, pos1;Rep x2, pos1, bundled;Long 28, 4 DM-RS;Long 28, 3 DM-RS"
+python examples/long_pusch_system_plot.py --dir results/long_pusch/system results/long_pusch/system_seed2
 ```
 
 Code: `ulsls/lls/nr_ldpc.py` (NR LDPC chain) and `ulsls/lls/long_pusch.py`
-(schemes, channel, DM-RS estimation, DFT-s-OFDM detection, BLER loop).
+(schemes, channel, DM-RS estimation, DFT-s-OFDM detection, BLER loop);
+`ulsls/lls/l2s.py` (MIB link-to-system abstraction and its AWGN calibration)
+and `ulsls/engine/coverage.py` (coverage-mode link: TBS, MCS selection,
+HARQ buffer), enabled in the full-buffer engine by
+`ULFullBufferConfig(coverage_scheme=..., coverage_sinr_db=-3.0)`.
 Tests: `tests/test_lls_long_pusch.py`.
