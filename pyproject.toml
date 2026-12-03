@@ -18,10 +18,16 @@ dependencies = [
 
 [project.optional-dependencies]
 plot = ["matplotlib>=3.6"]
-test = ["pytest>=7", "scipy>=1.10"]
+# link-level add-on (ulsls.lls): scipy for sparse H / Bessel J0, numba for
+# the compiled LDPC decoder (a numpy fallback runs without it, slowly)
+lls = ["scipy>=1.10", "numba>=0.58"]
+test = ["pytest>=7", "scipy>=1.10", "numba>=0.58"]
 
 [tool.setuptools.packages.find]
 include = ["ulsls*"]
+
+[tool.setuptools.package-data]
+"ulsls.lls" = ["data/*.csv", "data/README.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
