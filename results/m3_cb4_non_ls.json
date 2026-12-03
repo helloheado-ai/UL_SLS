@@ -1,0 +1,43 @@
+{
+ "preset": "du-a",
+ "drops": 4,
+ "seed": 1,
+ "p0": -86.0,
+ "alpha": 0.9,
+ "p_max": 23.0,
+ "ue_ports": 4,
+ "cell_se": 9.172755488721805,
+ "ue_se_p5": 0.3313,
+ "ue_se_p50": 0.8645457142857143,
+ "bler_first": 0.0983506405980854,
+ "mean_rank": 4.0,
+ "rank_hist": [
+  0.0,
+  0.0,
+  0.0,
+  1.0
+ ],
+ "mean_mcs": 19.022772185927217,
+ "mean_rbs": 6.821339811207002,
+ "tx_power_dbm_p50": 11.115452993787109,
+ "power_limited": 0.06926613567698096,
+ "iot_db_p50": 18.6268367251443,
+ "tpmi_coherence": [
+  1.0,
+  0.0,
+  0.0
+ ],
+ "mean_group_size": 1.0,
+ "mu_fraction": 0.0,
+ "resource_utilization": 1.0,
+ "precoding": "codebook",
+ "coherence": "non",
+ "full_power": false,
+ "srs": "ls",
+ "mu": false,
+ "traffic": "full_buffer",
+ "rate": 0.0,
+ "n_ue": 2280,
+ "slots": 200,
+ "runtime_s": 206
+}

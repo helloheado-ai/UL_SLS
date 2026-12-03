@@ -1,0 +1,75 @@
+# Using `ulsls`
+
+`ulsls` is an NR uplink (PUSCH) system-level simulator. It takes the layout,
+antennas, TR 38.901 channel, receiver maths, link abstraction, HARQ and
+OLLA from `nrsls` (NR_DL_SLS) and adds the uplink pieces.
+
+## Modules
+
+| Module | What it does | Spec |
+| --- | --- | --- |
+| `config/ul_scenario.py` | `ULScenarioConfig`: an `nrsls` scenario plus UE power, gNB noise figure, PUSCH power control | TS 38.213 7.1 |
+| `engine/drop.py` | the uplink view of one drop (same random draw as `nrsls`) | |
+| `power/pusch_pc.py` | open-loop PUSCH power, P_CMAX clipping, power headroom | TS 38.213 7.1.1, 7.7.1 |
+| `engine/geometry.py` | full-load uplink geometry and IoT, multi-drop driver | |
+| `phy/codebook_ul.py` | 2- and 4-port uplink TPMI tables with Rel-15 power scaling, coherence subsets, full power | TS 38.211 6.3.1.5, TS 38.214 6.1.1.1 |
+| `phy/precoding.py` | TPMI / rank selection, non-codebook SRI selection, SVD reference | TS 38.214 6.1.1.1-2 |
+| `engine/ul_fullbuffer.py` | the slot loop: SRS, power-aware PF, MU-MIMO pairing, gNB MMSE-IRC, MIESM, HARQ, OLLA, FTP model 3 | |
+
+## The slot loop in one paragraph
+
+Every `srs_period_slots` the gNB estimates each UE's channel from its SRS
+(ideal, or least squares with noise and interference at the SRS power of
+TS 38.213 7.3.1), whitens it with its own time-averaged interference
+covariance and picks the rank and precoder: a TPMI from the UE's coherence
+subset, an SRI subset of the UE's own SVD precoders (non-codebook), or the
+SVD itself. Each slot every cell first serves due HARQ retransmissions, then
+runs a power-aware proportional fair allocation over RBGs: giving a
+power-limited UE more RBGs lowers its power per RB, which the metric
+accounts for. With MU-MIMO, partners join each allocation while the
+estimated sum of PF metrics grows. Every scheduled UE transmits at its
+PUSCH power; each gNB applies MMSE-IRC against the UEs actually scheduled
+in other cells (and its own co-scheduled UEs), and MIESM decides each
+transport block.
+
+## Command line
+
+```bash
+# geometry and IoT for a power-control setting
+python run_ul_sls.py geometry --preset du-a --drops 10 --jobs 4 --p0 -80 --alpha 0.8
+
+# full-buffer SU-MIMO, codebook-based, realistic SRS
+python run_ul_sls.py sim --preset du-a --drops 4 --jobs 4 --srs ls
+
+# non-codebook, MU-MIMO, 2 UE ports
+python run_ul_sls.py sim --precoding noncodebook --mu --ue-ports 2 --srs ls
+
+# FTP model 3, 0.5 MB files, 2 files/s per UE, 400 slots
+python run_ul_sls.py sim --traffic ftp3 --rate 2 --slots 400 --srs ls
+
+# any other ULFullBufferConfig field
+python run_ul_sls.py sim --set srs_period_slots=20 --set mu_max_ues=2
+```
+
+## Python
+
+```python
+import numpy as np
+from ulsls import get_ul_preset, PUSCHPowerControl
+from ulsls.engine.ul_fullbuffer import ULFullBufferConfig, run_ul_full_buffer
+
+cfg = get_ul_preset("du-a", pusch_pc=PUSCHPowerControl(p0_dbm=-86, alpha=0.9))
+fb = ULFullBufferConfig(precoding="codebook", srs_estimation="ls", mu_mimo=True)
+r = run_ul_full_buffer(cfg, fb, n_drops=4, n_jobs=4)
+print(r["cell_se"], r["ue_se_p5"])
+```
+
+## Run time
+
+One Dense Urban A drop (57 cells, 570 UEs, 32 gNB ports, 200 slots) takes
+about 3 to 4 minutes on one core; MU-MIMO adds about 30 %.
+
+## Not modelled yet
+
+Closed-loop TPC (`PUSCHPowerControl.closed_loop`), Delta_TF, DFT-s-OFDM,
+DM-RS channel estimation error at the receiver, and UE EVM.
