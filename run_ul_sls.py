@@ -57,6 +57,12 @@ def main(argv=None):
     ap.add_argument("--p-max", type=float, default=23.0, help="P_CMAX [dBm]")
     ap.add_argument("--p0", type=float, default=-86.0)
     ap.add_argument("--alpha", type=float, default=0.9)
+    ap.add_argument("--closed-loop", action="store_true",
+                    help="closed-loop TPC (TS 38.213 7.1.1 f(i))")
+    ap.add_argument("--tpc-target", type=float, default=15.0,
+                    help="PUSCH SINR target of the TPC loop [dB]")
+    ap.add_argument("--tpc-absolute", action="store_true",
+                    help="absolute TPC (tpc-Accumulation disabled)")
     ap.add_argument("--slots", type=int, default=200)
     ap.add_argument("--warmup", type=int, default=60)
     ap.add_argument("--precoding", default="codebook",
@@ -77,10 +83,16 @@ def main(argv=None):
     if a.ue_per_cell:
         base["ue_per_cell"] = a.ue_per_cell
     cfg = get_ul_preset(a.preset, ue_max_power_dbm=a.p_max,
-                        pusch_pc=PUSCHPowerControl(p0_dbm=a.p0, alpha=a.alpha), **base)
+                        pusch_pc=PUSCHPowerControl(
+                            p0_dbm=a.p0, alpha=a.alpha, closed_loop=a.closed_loop,
+                            tpc_target_sinr_db=a.tpc_target,
+                            tpc_accumulation=not a.tpc_absolute), **base)
     t = time.time()
     out = {"preset": a.preset, "drops": a.drops, "seed": a.seed, "p0": a.p0,
-           "alpha": a.alpha, "p_max": a.p_max, "ue_ports": a.ue_ports}
+           "alpha": a.alpha, "p_max": a.p_max, "ue_ports": a.ue_ports,
+           "closed_loop": a.closed_loop}
+    if a.closed_loop:
+        out.update(tpc_target_db=a.tpc_target, tpc_accumulation=not a.tpc_absolute)
     if a.mode == "geometry":
         s = run_ul_large_scale(cfg, a.drops, seed=a.seed, n_jobs=a.jobs)
         out.update(n_ue=int(s.geometry_db.size),
@@ -99,6 +111,7 @@ def main(argv=None):
             **_parse_set(a.set, ULFullBufferConfig))
         r = run_ul_full_buffer(cfg, fb, a.drops, seed=a.seed, n_jobs=a.jobs)
         out.update({k: v for k, v in r.items() if k not in ("drops", "ue_se", "file_upt_bps")})
+        out["ue_se_all"] = r["ue_se"].tolist()
         out.update(precoding=a.precoding, coherence=a.coherence, full_power=a.full_power,
                    srs=a.srs, mu=a.mu, traffic=a.traffic, rate=a.rate,
                    n_ue=int(r["ue_se"].size), slots=a.slots)

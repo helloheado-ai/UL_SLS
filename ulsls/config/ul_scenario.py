@@ -38,7 +38,19 @@ class PUSCHPowerControl:
     p0_dbm: float = -86.0
     alpha: float = 0.9
     delta_tf: bool = False           # Delta_TF (K_s = 1.25); off in M.2412
-    closed_loop: bool = False        # TPC accumulation f(i)
+    # closed loop (TS 38.213 7.1.1, f(i)): the gNB sends a TPC command in
+    # every PUSCH grant to steer the UE's measured PUSCH SINR to
+    # tpc_target_sinr_db.  tpc_accumulation=True: tpc-Accumulation enabled,
+    # delta in {-1, 0, 1, 3} dB added to f; False: absolute, f = delta in
+    # {-4, -1, 1, 4} dB.  The SINR the gNB measures is the sum over layers
+    # of the post-MMSE-IRC SINR, averaged over the band (it follows the
+    # received power whatever the rank), filtered over transmissions with
+    # weight tpc_filter
+    closed_loop: bool = False
+    tpc_accumulation: bool = True
+    tpc_target_sinr_db: float = 15.0
+    tpc_filter: float = 0.3
+    p_min_dbm: float = -40.0         # UE minimum output power (TS 38.101-1 6.3.1)
     # pathloss PL the UE uses: 'coupling' = the coupling loss to the serving
     # cell (antenna gains included, as in the 3GPP / M.2412 evaluations),
     # 'pathloss' = PL_b + SF + penetration loss only
@@ -49,6 +61,8 @@ class PUSCHPowerControl:
             raise ValueError(f"alpha must be one of {ALPHA_VALUES}")
         if self.pathloss_reference not in ("coupling", "pathloss"):
             raise ValueError("pathloss_reference must be 'coupling' or 'pathloss'")
+        if not 0.0 < self.tpc_filter <= 1.0:
+            raise ValueError("tpc_filter must be in (0, 1]")
 
 
 @dataclass

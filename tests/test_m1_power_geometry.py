@@ -124,13 +124,6 @@ def test_explicit_rb_allocation(drop):
     assert np.all(g.m_rb == 10)
 
 
-def test_closed_loop_not_yet(small):
-    cfg = get_ul_preset("system", n_rings=1, ue_per_cell=3,
-                        pusch_pc=PUSCHPowerControl(closed_loop=True))
-    with pytest.raises(NotImplementedError):
-        ul_geometry(generate_ul_drop(cfg, np.random.default_rng(3)))
-
-
 def test_drop_stream_matches_nrsls(small):
     ul = ul_drop_stats(small, seed=7, index=2)
     dl = drop_stats(small.base, seed=7, index=2)

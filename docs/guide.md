@@ -10,7 +10,7 @@ OLLA from `nrsls` (NR_DL_SLS) and adds the uplink pieces.
 | --- | --- | --- |
 | `config/ul_scenario.py` | `ULScenarioConfig`: an `nrsls` scenario plus UE power, gNB noise figure, PUSCH power control | TS 38.213 7.1 |
 | `engine/drop.py` | the uplink view of one drop (same random draw as `nrsls`) | |
-| `power/pusch_pc.py` | open-loop PUSCH power, P_CMAX clipping, power headroom | TS 38.213 7.1.1, 7.7.1 |
+| `power/pusch_pc.py` | PUSCH power, P_CMAX clipping, power headroom, TPC commands and f(i) | TS 38.213 7.1.1, 7.7.1 |
 | `engine/geometry.py` | full-load uplink geometry and IoT, multi-drop driver | |
 | `phy/codebook_ul.py` | 2- and 4-port uplink TPMI tables with Rel-15 power scaling, coherence subsets, full power | TS 38.211 6.3.1.5, TS 38.214 6.1.1.1 |
 | `phy/precoding.py` | TPMI / rank selection, non-codebook SRI selection, SVD reference | TS 38.214 6.1.1.1-2 |
@@ -32,6 +32,18 @@ PUSCH power; each gNB applies MMSE-IRC against the UEs actually scheduled
 in other cells (and its own co-scheduled UEs), and MIESM decides each
 transport block.
 
+## Closed-loop power control
+
+With `PUSCHPowerControl(closed_loop=True)` the gNB sends a TPC command in
+every new PUSCH grant (TS 38.213 7.1.1). It measures each UE's PUSCH SINR
+after MMSE-IRC (summed over layers, averaged over the band, filtered with
+weight `tpc_filter`), predicts the SINR of the coming grant at the UE's
+current power, and signals the step that brings it closest to
+`tpc_target_sinr_db`: {-1, 0, +1, +3} dB added to f with accumulation, or
+f = {-4, -1, +1, +4} dB without. A positive step is not accumulated once the
+UE is at P_CMAX, nor a negative one at `p_min_dbm`. SRS power follows the
+same f. Retransmissions carry no TPC.
+
 ## Command line
 
 ```bash
@@ -43,6 +55,9 @@ python run_ul_sls.py sim --preset du-a --drops 4 --jobs 4 --srs ls
 
 # non-codebook, MU-MIMO, 2 UE ports
 python run_ul_sls.py sim --precoding noncodebook --mu --ue-ports 2 --srs ls
+
+# closed-loop TPC steering the measured PUSCH SINR to 24 dB
+python run_ul_sls.py sim --srs ls --closed-loop --tpc-target 24 [--tpc-absolute]
 
 # FTP model 3, 0.5 MB files, 2 files/s per UE, 400 slots
 python run_ul_sls.py sim --traffic ftp3 --rate 2 --slots 400 --srs ls
@@ -71,5 +86,5 @@ about 3 to 4 minutes on one core; MU-MIMO adds about 30 %.
 
 ## Not modelled yet
 
-Closed-loop TPC (`PUSCHPowerControl.closed_loop`), Delta_TF, DFT-s-OFDM,
+Delta_TF, TPC by DCI format 2_2 for UEs without grants, DFT-s-OFDM,
 DM-RS channel estimation error at the receiver, and UE EVM.
