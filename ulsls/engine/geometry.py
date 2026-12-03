@@ -67,8 +67,8 @@ def equal_share_rbs(drop: ULDrop) -> np.ndarray:
 def ul_geometry(drop: ULDrop, m_rb=None) -> ULGeometry:
     cfg = drop.cfg
     pc = cfg.pusch_pc
-    if pc.closed_loop:
-        raise NotImplementedError("closed-loop TPC comes with the slot loop (M3)")
+    # closed-loop TPC acts in the slot loop; the large-scale geometry is
+    # its starting point, f = 0
     n_rb = cfg.n_rb
     mu = cfg.base.carrier.mu
     m_rb = equal_share_rbs(drop) if m_rb is None else np.broadcast_to(

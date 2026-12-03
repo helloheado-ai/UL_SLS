@@ -49,7 +49,7 @@ from nrsls.phy.sinr import mmse_sinr, whitening
 from nrsls.propagation.fast_fading import channel_batch, concat_clusters, subset_clusters
 
 from ..config.ul_scenario import ULScenarioConfig
-from ..power.pusch_pc import pusch_power_dbm
+from ..power.pusch_pc import pusch_power_dbm, tpc_command, tpc_update
 from ..phy.precoding import (gram, select_noncodebook, select_precoder, sinr_from_gram,
                               ue_precoders)
 from .drop import generate_ul_drop
@@ -151,6 +151,10 @@ class ULFullBufferResult:
     file_upt_bps: np.ndarray = field(default_factory=lambda: np.zeros(0))
     files_counted: int = 0
     files_open: int = 0
+    # closed-loop TPC: f per UE at the end, share of commands -4, -1, 0, 1, 3, 4 dB
+    tpc_f_db: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    tpc_cmd_hist: tuple = ()
+    pusch_sinr_db: np.ndarray = field(default_factory=lambda: np.zeros(0))  # per UE, mean measured
 
 
 def _links(cg: np.ndarray, serving: np.ndarray, k: int) -> np.ndarray:
@@ -237,19 +241,42 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
     pc, p_cmax = cfg.pusch_pc, cfg.ue_max_power_dbm
     pl = pc_pathloss_db(d)
 
+    # closed loop: f per UE, the gNB's filtered PUSCH SINR per UE normalised
+    # to 1 mW/RE (dB), and whether the UE's last PUSCH hit P_CMAX / P_min
+    f_cl = np.zeros(n_ue)
+    sinr_norm = np.full(n_ue, np.nan)
+    at_max = np.zeros(n_ue, bool)
+    at_min = np.zeros(n_ue, bool)
+    tpc_log = []
+
     def psd_mw(u, m_rb):
         """(P_PUSCH [dBm], power per RE [mW]) of UE u on m_rb RBs."""
-        p = float(pusch_power_dbm(pc, p_cmax, m_rb, mu, pl[u]))
+        p = float(pusch_power_dbm(pc, p_cmax, m_rb, mu, pl[u], f_cl[u]))
         return p, 10 ** (p / 10) / (12 * m_rb)
+
+    def tpc(u, m_rb):
+        """The TPC command of a new grant of m_rb RBs: steer the predicted
+        PUSCH SINR to the target, then update f."""
+        if not pc.closed_loop or np.isnan(sinr_norm[u]):
+            return
+        _, psd = psd_mw(u, m_rb)
+        err = pc.tpc_target_sinr_db - (sinr_norm[u] + 10 * np.log10(psd))
+        acc = pc.tpc_accumulation
+        delta = tpc_command(err if acc else f_cl[u] + err, acc)
+        f_cl[u] = tpc_update(f_cl[u], delta, acc, at_max[u], at_min[u])
+        tpc_log.append(delta)
 
     m_ref = equal_share_rbs(d)                                     # reference allocation
     # SRS: power per port and RE, REs averaged per channel point
     srs_bw = fb.srs_bw_rb or n_rb
     srs_pc = replace(pc, p0_dbm=pc.p0_dbm if fb.srs_p0_dbm is None else fb.srs_p0_dbm,
                      alpha=pc.alpha if fb.srs_alpha is None else fb.srs_alpha)
-    p_srs = pusch_power_dbm(srs_pc, p_cmax, srs_bw, mu, pl)        # (U,) dBm
-    srs_port_re = 10 ** (p_srs / 10) / n_u / (
-        srs_bw * 12 / fb.srs_comb)
+
+    def srs_port_re():
+        """SRS power per port and RE [mW]; TS 38.213 7.3.1 with the PUSCH
+        closed-loop state (srs-PowerControlAdjustmentStates sameAsFci2)."""
+        p_srs = pusch_power_dbm(srs_pc, p_cmax, srs_bw, mu, pl, f_cl)
+        return 10 ** (p_srs / 10) / n_u / (srs_bw * 12 / fb.srs_comb)
     srs_avg = 12 / fb.srs_comb * fb.rb_step * fb.srs_symbols
     srng = rng.spawn(1)[0]                                         # SRS noise stream
     ftp = fb.traffic == "ftp3"
@@ -287,6 +314,7 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
     pf_avg = np.ones(n_ue)
     bits = np.zeros(n_ue)
     p_sum, p_cnt = np.zeros(n_ue), np.zeros(n_ue)
+    s_sum, s_cnt = np.zeros(n_ue), np.zeros(n_ue)
     n_first = n_nack = n_limited = 0
     rank_log, mcs_log, rb_log, coh_log, grp_log = [], [], [], [], []
     iot_log = []
@@ -311,13 +339,14 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         if slot % fb.srs_period_slots == 0:
             linv_avg = whitening(r_avg)                            # (C, F, S, S)
             in_lvl = np.real(np.trace(r_avg, axis1=-2, axis2=-1)) / n_s   # (C, F)
+            srs_re = srs_port_re()
             for u in range(n_ue):
                 c = serving[u]
                 _, psd_ref = psd_mw(u, m_ref[u])
                 h_true = h[u, 0]                                   # (F, n_s, n_u)
                 h_est = h_true
                 if fb.srs_estimation == "ls":
-                    var = in_lvl[c] / (srs_port_re[u] * srs_avg)    # (F,)
+                    var = in_lvl[c] / (srs_re[u] * srs_avg)    # (F,)
                     e = (srng.standard_normal(h_true.shape)
                          + 1j * srng.standard_normal(h_true.shape)) / np.sqrt(2)
                     h_est = h_true + np.sqrt(var)[:, None, None] * e
@@ -401,13 +430,17 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                 for u, rbgs, sinr_db_mu in grp:
                     rep = report[u]
                     m_rb = int(rb_per_rbg[rbgs].sum())
+                    _, psd_before = psd_mw(u, m_rb)
+                    tpc(u, m_rb)                             # TPC in this grant
                     p_dbm, psd = psd_mw(u, m_rb)
+                    at_max[u] = p_dbm >= p_cmax - 1e-9
+                    at_min[u] = p_dbm <= pc.p_min_dbm
                     if sinr_db_mu is None:                  # SU
                         q = psd / rep["psd_ref"]
                         sinr_db = 10 * np.log10(np.maximum(rep["eff"][rbgs] * q, 1e-6))
                         rank, w, l_a, coh = rep["rank"], rep["w"], la, rep["coh"]
                     else:                                   # co-scheduled
-                        sinr_db = sinr_db_mu
+                        sinr_db = sinr_db_mu + 10 * np.log10(psd / psd_before)
                         mrep = rep["mu"]
                         rank, w, l_a, coh = mrep["rank"], mrep["w"], la_mu, mrep["coh"]
                     tb = make_tb(l_a, u, c, rank, w, False, sinr_db, np.asarray(rbgs),
@@ -469,7 +502,19 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                 r_u = r_u + own[c][fm] - g_self @ np.conj(np.swapaxes(g_self, -1, -2))
             g = whitening(r_u) @ g_self
             first = tb["ntx"] == 0
-            ok = decode_tb(tb, None, fm, rbg_f, nrb_f, rng, sinr=mmse_sinr(g))
+            sinr_rx = mmse_sinr(g)
+            ok = decode_tb(tb, None, fm, rbg_f, nrb_f, rng, sinr=sinr_rx)
+            if first:
+                # gNB PUSCH SINR measurement (DM-RS): the sum over layers of
+                # the post-IRC SINR, averaged over the band, which tracks the
+                # received power whatever the rank
+                rx_db = 10 * np.log10(max(np.maximum(sinr_rx, 0).sum(axis=-1).mean(), 1e-6))
+                if meas:
+                    s_sum[u] += rx_db
+                    s_cnt[u] += 1
+                m_db = rx_db - 10 * np.log10(tb["psd"])          # per mW/RE
+                sinr_norm[u] = (m_db if np.isnan(sinr_norm[u]) else
+                                (1 - pc.tpc_filter) * sinr_norm[u] + pc.tpc_filter * m_db)
             if first:
                 n_first += 1
                 n_nack += not ok
@@ -518,7 +563,11 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         mu_fraction=float(np.mean(np.array(grp_log) > 1)) if grp_log else 0.0,
         resource_utilization=ru_used / max(ru_all, 1),
         file_upt_bps=np.array(upt if ftp else []), files_counted=n_counted if ftp else 0,
-        files_open=sum(f[2] for fl in files for f in fl) if ftp else 0)
+        files_open=sum(f[2] for fl in files for f in fl) if ftp else 0,
+        tpc_f_db=f_cl.copy(),
+        pusch_sinr_db=np.where(s_cnt > 0, s_sum / np.maximum(s_cnt, 1), np.nan),
+        tpc_cmd_hist=tuple(float(np.mean(np.array(tpc_log) == x)) if tpc_log else 0.0
+                           for x in sorted(set((-4.0, -1.0, 0.0, 1.0, 3.0, 4.0)))))
 
 
 def _deliver(files: list, n_bits: int, t_s: float, upt: list) -> None:
@@ -682,7 +731,20 @@ def aggregate(res: list) -> dict:
         "tpmi_coherence": np.mean([r.tpmi_coherence for r in res], axis=0).tolist(),
         "mean_group_size": float(np.mean([r.mean_group_size for r in res])),
         "mu_fraction": float(np.mean([r.mu_fraction for r in res])),
+        "tx_power_dbm_p5": float(np.nanpercentile(p, 5)) if np.isfinite(p).any() else float("nan"),
+        "tx_power_dbm_p95": float(np.nanpercentile(p, 95)) if np.isfinite(p).any() else float("nan"),
     }
+    sm = np.concatenate([r.pusch_sinr_db for r in res])
+    if np.isfinite(sm).any():
+        out.update(pusch_sinr_db_p5=float(np.nanpercentile(sm, 5)),
+                   pusch_sinr_db_p50=float(np.nanpercentile(sm, 50)),
+                   pusch_sinr_db_p95=float(np.nanpercentile(sm, 95)))
+    f = np.concatenate([r.tpc_f_db for r in res])
+    if f.size and np.any(f != 0):
+        out.update(tpc_f_db_p5=float(np.percentile(f, 5)),
+                   tpc_f_db_p50=float(np.percentile(f, 50)),
+                   tpc_f_db_p95=float(np.percentile(f, 95)),
+                   tpc_cmd_hist=np.mean([r.tpc_cmd_hist for r in res], axis=0).tolist())
     upt = np.concatenate([r.file_upt_bps for r in res])
     out["resource_utilization"] = float(np.mean([r.resource_utilization for r in res]))
     if any(r.files_counted for r in res):
