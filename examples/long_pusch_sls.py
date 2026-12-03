@@ -12,7 +12,9 @@ receive port is
     SINR = (23 - 10 log10 10) + CG_serving - (N_RB (+) I_RB of its cell)
 
 with I_RB the full-load interference per RB of its serving cell (noise-
-limited: I = 0).  The link curve of each scheme gives the BLER at that
+limited: I = 0).  The edge throughput is the mean over UEs whose full-load
+SINR lies in [-12, -2] dB, the band where the two-slot schemes decide
+coverage (below it every scheme fails, above it every scheme decodes).  The link curve of each scheme gives the BLER at that
 SINR (the interference is treated as Gaussian noise), hence the share of
 UEs in coverage (BLER <= 10 %) and the throughput TBS (1 - BLER) / 1 ms.
 The link-level maximum coupling loss is
@@ -80,7 +82,9 @@ def main():
                snr_pct={p: float(np.percentile(snr, p)) for p in (5, 10, 50)},
                cl_pct={p: float(np.percentile(cl, p)) for p in (50, 90, 95)},
                cases={})
-    edge = sinr <= np.percentile(sinr, 10)          # worst 10 % of UEs
+    # cell-edge band where two-slot schemes decide coverage
+    edge = (sinr >= -12.0) & (sinr <= -2.0)
+    res["edge_band_share"] = float(edge.mean())
     for name in a.cases.split(","):
         path = os.path.join(a.lls, name + ".json")
         if not os.path.exists(path):

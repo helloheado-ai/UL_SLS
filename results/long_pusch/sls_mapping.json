@@ -1,0 +1,798 @@
+{
+ "n_ue": 11400,
+ "drops": 20,
+ "n_prb": 10,
+ "sinr_pct": {
+  "5": -19.695608045657963,
+  "10": -14.438468693038391,
+  "50": 5.01401665545086
+ },
+ "snr_pct": {
+  "5": -6.472221289221324,
+  "10": -1.1287917251829822,
+  "50": 18.00662197204361
+ },
+ "cl_pct": {
+  "50": 108.43035302028352,
+  "90": 127.5657667175101,
+  "95": 132.90919628154842
+ },
+ "cases": {
+  "mcs5_3kmh": {
+   "tbs": 1064,
+   "rows": [
+    {
+     "scheme": "1 slot, pos1",
+     "snr10": -3.9522438167747604,
+     "mcl_db": 130.3892188091019,
+     "full_load": {
+      "coverage": 0.7235964912280701,
+      "mean_tput_edge_kbps": 993.4931465165079,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9297368421052632,
+      "mean_tput_edge_kbps": 2125.7171964457816,
+      "tput_p5_kbps": 909.9917983517099
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1",
+     "snr10": -7.478025673940564,
+     "mcl_db": 133.9150006662677,
+     "full_load": {
+      "coverage": 0.7985087719298246,
+      "mean_tput_edge_kbps": 838.9386003661675,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9564035087719298,
+      "mean_tput_edge_kbps": 1056.552,
+      "tput_p5_kbps": 1018.8400804426215
+     }
+    },
+    {
+     "scheme": "Rep x2, pos0",
+     "snr10": -7.3670009080208105,
+     "mcl_db": 133.80397590034795,
+     "full_load": {
+      "coverage": 0.796140350877193,
+      "mean_tput_edge_kbps": 835.1313414730262,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9560526315789474,
+      "mean_tput_edge_kbps": 1057.616,
+      "tput_p5_kbps": 1016.3867771974515
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1, bundled",
+     "snr10": -7.632409210930957,
+     "mcl_db": 134.0693842032581,
+     "full_load": {
+      "coverage": 0.8025438596491228,
+      "mean_tput_edge_kbps": 854.0190977643209,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9573684210526315,
+      "mean_tput_edge_kbps": 1059.7440000000001,
+      "tput_p5_kbps": 1030.1574817841029
+     }
+    },
+    {
+     "scheme": "Rep x2, pos0, bundled",
+     "snr10": -7.7419623696969335,
+     "mcl_db": 134.17893736202407,
+     "full_load": {
+      "coverage": 0.8042982456140351,
+      "mean_tput_edge_kbps": 861.6129294019335,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9582456140350877,
+      "mean_tput_edge_kbps": 1058.68,
+      "tput_p5_kbps": 1030.5199862993184
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1, chase",
+     "snr10": -6.919076625887735,
+     "mcl_db": 133.35605161821488,
+     "full_load": {
+      "coverage": 0.7869298245614035,
+      "mean_tput_edge_kbps": 778.7804426517079,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9523684210526315,
+      "mean_tput_edge_kbps": 1060.808,
+      "tput_p5_kbps": 997.3063527043045
+     }
+    },
+    {
+     "scheme": "Long 28, 4 DM-RS",
+     "snr10": -7.662991771266017,
+     "mcl_db": 134.09996676359316,
+     "full_load": {
+      "coverage": 0.8032456140350878,
+      "mean_tput_edge_kbps": 855.4518341465127,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9575438596491228,
+      "mean_tput_edge_kbps": 1058.68,
+      "tput_p5_kbps": 1034.3665606434804
+     }
+    },
+    {
+     "scheme": "Long 28, 3 DM-RS",
+     "snr10": -7.722026744369622,
+     "mcl_db": 134.15900173669678,
+     "full_load": {
+      "coverage": 0.8041228070175439,
+      "mean_tput_edge_kbps": 860.3663670876387,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9579824561403508,
+      "mean_tput_edge_kbps": 1059.7440000000001,
+      "tput_p5_kbps": 1031.1269384840812
+     }
+    },
+    {
+     "scheme": "Long 28, 2 DM-RS",
+     "snr10": -7.709301695703029,
+     "mcl_db": 134.14627668803018,
+     "full_load": {
+      "coverage": 0.8040350877192982,
+      "mean_tput_edge_kbps": 861.1283603938197,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9578947368421052,
+      "mean_tput_edge_kbps": 1059.7440000000001,
+      "tput_p5_kbps": 1031.4790820782719
+     }
+    },
+    {
+     "scheme": "Long 28, 1 DM-RS",
+     "snr10": -7.431703098114299,
+     "mcl_db": 133.86867809044145,
+     "full_load": {
+      "coverage": 0.7974561403508772,
+      "mean_tput_edge_kbps": 843.8127075352184,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9562280701754386,
+      "mean_tput_edge_kbps": 1054.4239999999998,
+      "tput_p5_kbps": 1024.014358475447
+     }
+    }
+   ]
+  },
+  "mcs5_30kmh": {
+   "tbs": 1064,
+   "rows": [
+    {
+     "scheme": "1 slot, pos1",
+     "snr10": -3.9678947170500654,
+     "mcl_db": 130.4048697093772,
+     "full_load": {
+      "coverage": 0.7239473684210527,
+      "mean_tput_edge_kbps": 996.8159968427956,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9300877192982456,
+      "mean_tput_edge_kbps": 2121.4910896564647,
+      "tput_p5_kbps": 916.3860606366591
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1",
+     "snr10": -7.459608566661143,
+     "mcl_db": 133.89658355898828,
+     "full_load": {
+      "coverage": 0.7982456140350878,
+      "mean_tput_edge_kbps": 843.2349977712187,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9562280701754386,
+      "mean_tput_edge_kbps": 1059.7440000000001,
+      "tput_p5_kbps": 1028.9741705179777
+     }
+    },
+    {
+     "scheme": "Rep x2, pos0",
+     "snr10": -7.306171961730723,
+     "mcl_db": 133.74314695405786,
+     "full_load": {
+      "coverage": 0.7948245614035088,
+      "mean_tput_edge_kbps": 833.2186108454175,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9557017543859649,
+      "mean_tput_edge_kbps": 1056.552,
+      "tput_p5_kbps": 1017.6573689679258
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1, bundled",
+     "snr10": -7.587487283630821,
+     "mcl_db": 134.02446227595794,
+     "full_load": {
+      "coverage": 0.8015789473684211,
+      "mean_tput_edge_kbps": 853.7714826688018,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9571929824561404,
+      "mean_tput_edge_kbps": 1060.808,
+      "tput_p5_kbps": 1036.4142999384726
+     }
+    },
+    {
+     "scheme": "Rep x2, pos0, bundled",
+     "snr10": -7.615260012088839,
+     "mcl_db": 134.052235004416,
+     "full_load": {
+      "coverage": 0.8020175438596491,
+      "mean_tput_edge_kbps": 858.6098092497944,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.957280701754386,
+      "mean_tput_edge_kbps": 1060.808,
+      "tput_p5_kbps": 1037.0718498769982
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1, chase",
+     "snr10": -6.843581133295897,
+     "mcl_db": 133.28055612562304,
+     "full_load": {
+      "coverage": 0.7851754385964912,
+      "mean_tput_edge_kbps": 780.9116456564888,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9519298245614035,
+      "mean_tput_edge_kbps": 1060.808,
+      "tput_p5_kbps": 994.7248402880859
+     }
+    },
+    {
+     "scheme": "Long 28, 4 DM-RS",
+     "snr10": -7.59974749336444,
+     "mcl_db": 134.03672248569157,
+     "full_load": {
+      "coverage": 0.8017543859649123,
+      "mean_tput_edge_kbps": 855.2286413438765,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9571929824561404,
+      "mean_tput_edge_kbps": 1059.7440000000001,
+      "tput_p5_kbps": 1034.488119453398
+     }
+    },
+    {
+     "scheme": "Long 28, 3 DM-RS",
+     "snr10": -7.646365383130709,
+     "mcl_db": 134.08334037545785,
+     "full_load": {
+      "coverage": 0.8028070175438596,
+      "mean_tput_edge_kbps": 859.9805989024397,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9575438596491228,
+      "mean_tput_edge_kbps": 1060.808,
+      "tput_p5_kbps": 1039.5463000361387
+     }
+    },
+    {
+     "scheme": "Long 28, 2 DM-RS",
+     "snr10": -7.6478234404454,
+     "mcl_db": 134.08479843277254,
+     "full_load": {
+      "coverage": 0.8028070175438596,
+      "mean_tput_edge_kbps": 860.9716639574344,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9575438596491228,
+      "mean_tput_edge_kbps": 1060.808,
+      "tput_p5_kbps": 1035.5767175343462
+     }
+    },
+    {
+     "scheme": "Long 28, 1 DM-RS",
+     "snr10": -7.357324385459036,
+     "mcl_db": 133.79429937778616,
+     "full_load": {
+      "coverage": 0.7958771929824562,
+      "mean_tput_edge_kbps": 843.5447278562743,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9560526315789474,
+      "mean_tput_edge_kbps": 1060.808,
+      "tput_p5_kbps": 1025.3336057441688
+     }
+    }
+   ]
+  },
+  "mcs5_120kmh": {
+   "tbs": 1064,
+   "rows": [
+    {
+     "scheme": "1 slot, pos1",
+     "snr10": -3.8767386402402617,
+     "mcl_db": 130.31371363256739,
+     "full_load": {
+      "coverage": 0.7219298245614035,
+      "mean_tput_edge_kbps": 928.5659897457158,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9293859649122806,
+      "mean_tput_edge_kbps": 2125.738523308442,
+      "tput_p5_kbps": 844.9544132576758
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1",
+     "snr10": -7.659227280456332,
+     "mcl_db": 134.09620227278347,
+     "full_load": {
+      "coverage": 0.8032456140350878,
+      "mean_tput_edge_kbps": 843.3072879095668,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9575438596491228,
+      "mean_tput_edge_kbps": 1062.9359999999997,
+      "tput_p5_kbps": 1048.7011552969484
+     }
+    },
+    {
+     "scheme": "Rep x2, pos0",
+     "snr10": -6.986112186946422,
+     "mcl_db": 133.42308717927358,
+     "full_load": {
+      "coverage": 0.7884210526315789,
+      "mean_tput_edge_kbps": 783.4986820411306,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9529824561403509,
+      "mean_tput_edge_kbps": 1062.9359999999997,
+      "tput_p5_kbps": 1012.3850063989653
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1, bundled",
+     "snr10": -7.803405100214486,
+     "mcl_db": 134.2403800925416,
+     "full_load": {
+      "coverage": 0.8054385964912281,
+      "mean_tput_edge_kbps": 854.5216362921873,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.958859649122807,
+      "mean_tput_edge_kbps": 1062.9359999999997,
+      "tput_p5_kbps": 1050.6353243543588
+     }
+    },
+    {
+     "scheme": "Rep x2, pos0, bundled",
+     "snr10": -7.584501008787807,
+     "mcl_db": 134.02147600111493,
+     "full_load": {
+      "coverage": 0.8014912280701755,
+      "mean_tput_edge_kbps": 821.2634318783472,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9571052631578948,
+      "mean_tput_edge_kbps": 1062.9359999999997,
+      "tput_p5_kbps": 1042.557602345356
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1, chase",
+     "snr10": -7.135257989904672,
+     "mcl_db": 133.5722329822318,
+     "full_load": {
+      "coverage": 0.791140350877193,
+      "mean_tput_edge_kbps": 786.7528050837531,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9545614035087719,
+      "mean_tput_edge_kbps": 1064.0,
+      "tput_p5_kbps": 1021.4999988532753
+     }
+    },
+    {
+     "scheme": "Long 28, 4 DM-RS",
+     "snr10": -7.791726591307862,
+     "mcl_db": 134.228701583635,
+     "full_load": {
+      "coverage": 0.8050877192982456,
+      "mean_tput_edge_kbps": 853.9488366362204,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9586842105263158,
+      "mean_tput_edge_kbps": 1062.9359999999997,
+      "tput_p5_kbps": 1052.6833290822478
+     }
+    },
+    {
+     "scheme": "Long 28, 3 DM-RS",
+     "snr10": -7.829381771165227,
+     "mcl_db": 134.26635676349235,
+     "full_load": {
+      "coverage": 0.8060526315789474,
+      "mean_tput_edge_kbps": 856.3204447213642,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9589473684210527,
+      "mean_tput_edge_kbps": 1062.9359999999997,
+      "tput_p5_kbps": 1050.535924938499
+     }
+    },
+    {
+     "scheme": "Long 28, 2 DM-RS",
+     "snr10": -7.67125753716652,
+     "mcl_db": 134.10823252949365,
+     "full_load": {
+      "coverage": 0.8035964912280702,
+      "mean_tput_edge_kbps": 851.1699402087934,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9577192982456141,
+      "mean_tput_edge_kbps": 1062.9359999999997,
+      "tput_p5_kbps": 1047.739541039136
+     }
+    },
+    {
+     "scheme": "Long 28, 1 DM-RS",
+     "snr10": -6.394564915085008,
+     "mcl_db": 132.83153990741215,
+     "full_load": {
+      "coverage": 0.7757894736842105,
+      "mean_tput_edge_kbps": 753.3972075507589,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9489473684210527,
+      "mean_tput_edge_kbps": 1062.935913902306,
+      "tput_p5_kbps": 949.8610435312479
+     }
+    }
+   ]
+  },
+  "mcs2_3kmh": {
+   "tbs": 552,
+   "rows": [
+    {
+     "scheme": "1 slot, pos1",
+     "snr10": -7.074864489331853,
+     "mcl_db": 133.511839481659,
+     "full_load": {
+      "coverage": 0.7899122807017543,
+      "mean_tput_edge_kbps": 849.7752351288733,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9537719298245614,
+      "mean_tput_edge_kbps": 1104.0,
+      "tput_p5_kbps": 1035.260866719389
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1",
+     "snr10": -9.829833412001538,
+     "mcl_db": 136.26680840432869,
+     "full_load": {
+      "coverage": 0.8392105263157895,
+      "mean_tput_edge_kbps": 523.338522898755,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9699122807017544,
+      "mean_tput_edge_kbps": 550.8959999999998,
+      "tput_p5_kbps": 550.896
+     }
+    },
+    {
+     "scheme": "Rep x2, pos0",
+     "snr10": -9.650930319314899,
+     "mcl_db": 136.08790531164203,
+     "full_load": {
+      "coverage": 0.8366666666666667,
+      "mean_tput_edge_kbps": 519.3671759775137,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.969561403508772,
+      "mean_tput_edge_kbps": 550.8959999999998,
+      "tput_p5_kbps": 550.896
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1, bundled",
+     "snr10": -10.089633070845075,
+     "mcl_db": 136.5266080631722,
+     "full_load": {
+      "coverage": 0.8437719298245614,
+      "mean_tput_edge_kbps": 526.2524451998875,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9716666666666667,
+      "mean_tput_edge_kbps": 548.136,
+      "tput_p5_kbps": 548.136
+     }
+    },
+    {
+     "scheme": "Rep x2, pos0, bundled",
+     "snr10": -10.101803468568608,
+     "mcl_db": 136.53877846089574,
+     "full_load": {
+      "coverage": 0.8444736842105263,
+      "mean_tput_edge_kbps": 525.7219930614797,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9716666666666667,
+      "mean_tput_edge_kbps": 547.0320000000002,
+      "tput_p5_kbps": 547.032
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1, chase",
+     "snr10": -9.744230133472472,
+     "mcl_db": 136.1812051257996,
+     "full_load": {
+      "coverage": 0.8379824561403508,
+      "mean_tput_edge_kbps": 521.715484531055,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.969561403508772,
+      "mean_tput_edge_kbps": 550.3440000000002,
+      "tput_p5_kbps": 550.344
+     }
+    },
+    {
+     "scheme": "Long 28, 4 DM-RS",
+     "snr10": -10.066199486404777,
+     "mcl_db": 136.50317447873192,
+     "full_load": {
+      "coverage": 0.843421052631579,
+      "mean_tput_edge_kbps": 529.1356035145768,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9715789473684211,
+      "mean_tput_edge_kbps": 552.0,
+      "tput_p5_kbps": 552.0
+     }
+    },
+    {
+     "scheme": "Long 28, 3 DM-RS",
+     "snr10": -10.14420788685977,
+     "mcl_db": 136.5811828791869,
+     "full_load": {
+      "coverage": 0.8455263157894737,
+      "mean_tput_edge_kbps": 527.9538299624011,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9718421052631578,
+      "mean_tput_edge_kbps": 548.136,
+      "tput_p5_kbps": 548.136
+     }
+    },
+    {
+     "scheme": "Long 28, 2 DM-RS",
+     "snr10": -10.150377843095043,
+     "mcl_db": 136.58735283542217,
+     "full_load": {
+      "coverage": 0.8455263157894737,
+      "mean_tput_edge_kbps": 530.1384822734102,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9718421052631578,
+      "mean_tput_edge_kbps": 552.0,
+      "tput_p5_kbps": 552.0
+     }
+    },
+    {
+     "scheme": "Long 28, 1 DM-RS",
+     "snr10": -9.722709343530564,
+     "mcl_db": 136.15968433585772,
+     "full_load": {
+      "coverage": 0.8375438596491228,
+      "mean_tput_edge_kbps": 522.6669011432986,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.969561403508772,
+      "mean_tput_edge_kbps": 550.8959999999998,
+      "tput_p5_kbps": 550.896
+     }
+    }
+   ]
+  },
+  "mcs9_3kmh": {
+   "tbs": 1928,
+   "rows": [
+    {
+     "scheme": "1 slot, pos1",
+     "snr10": -0.10737422990808482,
+     "mcl_db": 126.54434922223523,
+     "full_load": {
+      "coverage": 0.6340350877192983,
+      "mean_tput_edge_kbps": 346.05487324624926,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.8871929824561403,
+      "mean_tput_edge_kbps": 3821.274993557305,
+      "tput_p5_kbps": 0.0
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1",
+     "snr10": -4.416649649716972,
+     "mcl_db": 130.8536246420441,
+     "full_load": {
+      "coverage": 0.7336842105263158,
+      "mean_tput_edge_kbps": 980.7164263349686,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9346491228070175,
+      "mean_tput_edge_kbps": 1920.2493707883693,
+      "tput_p5_kbps": 1023.8782269786691
+     }
+    },
+    {
+     "scheme": "Rep x2, pos0",
+     "snr10": -4.570052894248722,
+     "mcl_db": 131.00702788657586,
+     "full_load": {
+      "coverage": 0.7371929824561404,
+      "mean_tput_edge_kbps": 1012.6259094503051,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9356140350877193,
+      "mean_tput_edge_kbps": 1920.2521272844403,
+      "tput_p5_kbps": 1136.5926102025112
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1, bundled",
+     "snr10": -4.57374022897939,
+     "mcl_db": 131.01071522130653,
+     "full_load": {
+      "coverage": 0.7373684210526316,
+      "mean_tput_edge_kbps": 1002.5561642861502,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9357017543859649,
+      "mean_tput_edge_kbps": 1922.183978904025,
+      "tput_p5_kbps": 1074.1514184898015
+     }
+    },
+    {
+     "scheme": "Rep x2, pos0, bundled",
+     "snr10": -4.920276582288546,
+     "mcl_db": 131.3572515746157,
+     "full_load": {
+      "coverage": 0.7462280701754386,
+      "mean_tput_edge_kbps": 1050.2014011070357,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9385964912280702,
+      "mean_tput_edge_kbps": 1924.1215021161247,
+      "tput_p5_kbps": 1225.061578103579
+     }
+    },
+    {
+     "scheme": "Rep x2, pos1, chase",
+     "snr10": -3.153347728749019,
+     "mcl_db": 129.59032272107618,
+     "full_load": {
+      "coverage": 0.7065789473684211,
+      "mean_tput_edge_kbps": 722.9864756204568,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9221052631578948,
+      "mean_tput_edge_kbps": 1925.5642781291347,
+      "tput_p5_kbps": 494.8080917985394
+     }
+    },
+    {
+     "scheme": "Long 28, 4 DM-RS",
+     "snr10": -4.7727494054587485,
+     "mcl_db": 131.2097243977859,
+     "full_load": {
+      "coverage": 0.7424561403508771,
+      "mean_tput_edge_kbps": 1033.133811724573,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9372807017543859,
+      "mean_tput_edge_kbps": 1922.1924383141063,
+      "tput_p5_kbps": 1180.4131593458562
+     }
+    },
+    {
+     "scheme": "Long 28, 3 DM-RS",
+     "snr10": -4.908679145575001,
+     "mcl_db": 131.34565413790216,
+     "full_load": {
+      "coverage": 0.7460526315789474,
+      "mean_tput_edge_kbps": 1089.9989631660524,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9383333333333334,
+      "mean_tput_edge_kbps": 1924.126801588584,
+      "tput_p5_kbps": 1239.4957705528393
+     }
+    },
+    {
+     "scheme": "Long 28, 2 DM-RS",
+     "snr10": -5.070263161441464,
+     "mcl_db": 131.50723815376858,
+     "full_load": {
+      "coverage": 0.7491228070175439,
+      "mean_tput_edge_kbps": 1110.501575749094,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9397368421052632,
+      "mean_tput_edge_kbps": 1910.6465958955055,
+      "tput_p5_kbps": 1297.5481919913298
+     }
+    },
+    {
+     "scheme": "Long 28, 1 DM-RS",
+     "snr10": -4.899482005656928,
+     "mcl_db": 131.33645699798407,
+     "full_load": {
+      "coverage": 0.7457894736842106,
+      "mean_tput_edge_kbps": 1094.8335974390411,
+      "tput_p5_kbps": 0.0
+     },
+     "noise_limited": {
+      "coverage": 0.9383333333333334,
+      "mean_tput_edge_kbps": 1922.199036586447,
+      "tput_p5_kbps": 1255.8757045369302
+     }
+    }
+   ]
+  }
+ },
+ "edge_band_share": 0.19289473684210526
+}
