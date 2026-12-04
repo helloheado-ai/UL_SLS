@@ -33,6 +33,14 @@ For one seed, the uplink and downlink simulators see the same drop.
 - **M5 (traffic and tools):** FTP model 3 with UPT
   ([`docs/results-m5-ftp.md`](docs/results-m5-ftp.md)), the `run_ul_sls.py`
   command line, and a usage guide, [`docs/guide.md`](docs/guide.md).
+- **Link-level add-on (`ulsls.lls`):** bit-true NR LDPC (TS 38.212 base
+  graphs, RV rate matching) and a PUSCH link simulator with DM-RS LMMSE
+  channel estimation and DFT-s-OFDM, used to compare a 28-symbol long PUSCH
+  with PUSCH repetition over two slots for cell-edge coverage. A MIB
+  link-to-system abstraction calibrated on it runs the same schemes in the
+  system simulator's slot loop (coverage mode for UEs below -3 dB); see
+  [`docs/results-long-pusch.md`](docs/results-long-pusch.md). Install with
+  `pip install -e ".[lls]"`.
 
 ## Install and test
 
