@@ -273,6 +273,13 @@ Share of coverage UEs below a throughput:
 
 ![Coverage-UE throughput CDF](long-pusch-system-cdf.png)
 
+The left panel is the whole CDF of the coverage-mode UEs. The schemes
+overlap above about the 20th percentile, because most coverage UEs are
+not limited by the PUSCH format, which matches the unchanged median and
+cell throughput. The right panel zooms on the lowest 20 % on a log axis,
+where the formats differ. Each curve starts at its share of UEs below
+1 kbit/s (1.2-2.1 %, mostly UEs with no TB decoded in the window).
+
 The 4-drop runs of the other schemes (`results/long_pusch/system/`)
 fall in the same pattern:
 

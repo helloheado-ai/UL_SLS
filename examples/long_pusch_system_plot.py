@@ -19,8 +19,8 @@ import numpy as np  # noqa: E402
 BW = 51 * 12 * 30e3            # occupied bandwidth the SE is normalised to
 C = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]
 TEXT, GRID = "#191919", "#e6e6e6"
-KEY = ["1 slot, pos1", "Rep x2, pos1, chase", "Rep x2, pos1",
-       "Rep x2, pos1, bundled", "Long 28, 3 DM-RS"]
+KEY = ["1 slot, pos1", "Rep x2, pos1", "Rep x2, pos1, bundled",
+       "Long 28, 4 DM-RS", "Long 28, 3 DM-RS"]
 ORDER = ["1 slot, pos1", "Rep x2, pos1", "Rep x2, pos1, chase",
          "Rep x2, pos1, bundled", "Rep x2, pos0, bundled",
          "Long 28, 4 DM-RS", "Long 28, 3 DM-RS", "Long 28, 2 DM-RS"]
@@ -103,25 +103,39 @@ def table(runs):
 
 
 def cdf_figure(runs, out):
-    fig, ax = plt.subplots(figsize=(7.5, 4.6))
+    """Left: the whole CDF (0 to 1) on a linear axis. Right: the lower 20 %
+    on a log axis. UEs below 1 kbit/s (including 0, which a log axis
+    cannot show) are drawn at 1 kbit/s, so each curve starts at its
+    outage fraction instead of at 0."""
+    fig, (a0, a1) = plt.subplots(1, 2, figsize=(10, 4.4))
     for col, n in zip(C, KEY):
         if n not in runs:
             continue
         r = runs[n]
         t = np.sort(np.array(r["ue_se"])[np.array(r["coverage_ue"], bool)] * BW / 1e3)
-        ax.plot(t, np.arange(1, t.size + 1) / t.size, color=col, lw=2, label=n)
-    ax.set_xscale("log")
-    ax.set_ylim(0, 0.5)
-    ax.set_xlim(1, 2000)
-    ax.set_xlabel("UE throughput (kbit/s), coverage-mode UEs", color=TEXT, fontsize=9)
-    ax.set_ylabel("CDF", color=TEXT, fontsize=9)
-    ax.set_title("Lower half of the throughput CDF of the UEs in coverage mode",
+        y = np.arange(1, t.size + 1) / t.size
+        a0.step(np.r_[0, t], np.r_[0, y], where="post", color=col, lw=1.8, label=n)
+        a1.step(np.r_[1, np.maximum(t, 1)], np.r_[0, y], where="post", color=col,
+                lw=1.8, label=n)
+    a0.set_xlim(0, None)
+    a0.set_ylim(0, 1)
+    a0.set_xlabel("UE throughput (kbit/s)", color=TEXT, fontsize=9)
+    a0.set_title("Full CDF", color=TEXT, fontsize=10)
+    a1.set_xscale("log")
+    a1.set_xlim(1, 300)
+    a1.set_ylim(0, 0.2)
+    a1.set_xlabel("UE throughput (kbit/s), log scale (UEs below 1 kbit/s at 1)",
+                  color=TEXT, fontsize=9)
+    a1.set_title("Cell-edge tail (lowest 20 %)", color=TEXT, fontsize=10)
+    for ax in (a0, a1):
+        ax.set_ylabel("CDF", color=TEXT, fontsize=9)
+        ax.grid(True, color=GRID, lw=0.8)
+        for s in ("top", "right"):
+            ax.spines[s].set_visible(False)
+        ax.tick_params(colors=TEXT, labelsize=9)
+    a0.legend(frameon=False, fontsize=8, loc="lower right")
+    fig.suptitle("Throughput of the UEs in coverage mode (8 drops, about 920 UEs per scheme)",
                  color=TEXT, fontsize=10)
-    ax.grid(True, color=GRID, lw=0.8)
-    for s in ("top", "right"):
-        ax.spines[s].set_visible(False)
-    ax.tick_params(colors=TEXT, labelsize=9)
-    ax.legend(frameon=False, fontsize=8, loc="upper left")
     fig.tight_layout()
     fig.savefig(os.path.join(out, "long-pusch-system-cdf.png"), dpi=150)
 
