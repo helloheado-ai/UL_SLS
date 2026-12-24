@@ -166,8 +166,9 @@ def forest(ax, names, vals, xlabel, title):
     y = np.arange(len(names))[::-1]
     for yy, n, (v, lo, hi) in zip(y, names, vals):
         col = FAMILY[n[:3]][1]
-        ax.plot([lo, hi], [yy, yy], color=col, lw=2, solid_capstyle="round", zorder=2)
-        ax.plot(v, yy, "o", color=col, ms=8, mec="white", mew=1.5, zorder=3)
+        ax.plot([lo, hi], [yy, yy], color=col, lw=2, solid_capstyle="butt", zorder=2)
+        ax.plot([lo, hi], [yy, yy], "|", color=col, ms=8, mew=1.5, zorder=2)
+        ax.plot(v, yy, "o", color=col, ms=5, zorder=3)
     ax.axvline(0, color=MUTED, lw=1.2, zorder=1)
     ax.set_yticks(y, names)
     ax.set_ylim(-0.6, len(names) - 0.4)

@@ -1,6 +1,6 @@
 """System level: TBoMS, long PUSCH and PUSCH repetition for cell-edge UEs.
 
-    python examples/tboms_system.py --jobs 4            # every scheme, 32 drops
+    python examples/tboms_system.py --jobs 4            # every scheme, 24 drops
     python examples/tboms_system.py --drops 0-7 --schemes "TBoMS x2, pos1"
 
 The scenario, the settings and the drops are those of
@@ -58,7 +58,7 @@ def run_one(job):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--drops", default="0-31", help="first-last")
+    ap.add_argument("--drops", default="0-23", help="first-last")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--slots", type=int, default=400)
     ap.add_argument("--warmup", type=int, default=60)
