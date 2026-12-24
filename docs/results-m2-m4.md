@@ -65,7 +65,8 @@ with margin.
 
 ## Model limits that matter for these numbers
 
-DM-RS channel estimation at the receiver is ideal; there is no UE EVM; the
+DM-RS channel estimation at the receiver is ideal (its cost is in
+[results-m7-realistic-pc.md](results-m7-realistic-pc.md)); there is no UE EVM; the
 power control is open loop; the UE transmits on its precoder with Rel-15
 power scaling. Inter-cell interference is explicit (full MIMO) from the UEs
 of the 8 strongest other cells of each UE and wideband elsewhere.

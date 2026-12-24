@@ -42,6 +42,13 @@ For one seed, the uplink and downlink simulators see the same drop.
   [`docs/results-long-pusch.md`](docs/results-long-pusch.md). Install with
   `pip install -e ".[lls]"`.
 
+- **M7 (realistic power control and receiver):** switchable UE pathloss
+  error, a closed loop on received power, and DM-RS channel and covariance
+  estimation. Closed loop recovers the 10 % 5th percentile loss of a 3 dB
+  pathloss error; with DM-RS channel estimation Dense Urban A 4x32 gives
+  9.78 / 0.429, inside the TR 37.910 range; see
+  [`docs/results-m7-realistic-pc.md`](docs/results-m7-realistic-pc.md).
+
 ## Install and test
 
 ```bash

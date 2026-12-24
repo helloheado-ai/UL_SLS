@@ -47,10 +47,11 @@ Coupling loss p5 / p50 / p95: 82.3 / 108.4 / 132.9 dB.
   power limited (half to two thirds of the UEs at P_CMAX, 5th percentile
   near -22 dB): a scheduler that gives edge UEs fewer RBs (M2) is what
   recovers it.
-- Dense Urban A's IoT of 15-18 dB at full load is high; P0 = -86 dBm,
-  alpha = 0.9 is likely too aggressive for a 200 m ISD. The values used in
-  3GPP's uplink evaluations still have to be confirmed (neither M.2412 nor
-  TR 37.910 lists them).
+- Dense Urban A's IoT of 15-18 dB at full load is high, but the full simulator
+  shows that P0 = -86 dBm, alpha = 0.9 is not too aggressive: lower settings
+  lose cell SE. See [results-m7-realistic-pc.md](results-m7-realistic-pc.md),
+  which also lists the values used in published IMT-2020 evaluations (neither
+  M.2412 nor TR 37.910 states them).
 - Averaging the interference over RBs compresses the UL geometry CDF; the
   M2 slot loop uses the actual co-channel UE of each other cell per RB, and
   will widen it.
