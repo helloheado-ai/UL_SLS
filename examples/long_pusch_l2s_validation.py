@@ -5,6 +5,9 @@ realisations.
 
     python examples/long_pusch_l2s_validation.py --n-tb 400 \
         --out results/long_pusch/l2s_validation.json
+
+``--lls`` names the directory with the BLER curves (their SNR grids and
+schemes): ``results/tboms`` validates the TBoMS schemes.
 """
 
 from __future__ import annotations
@@ -33,12 +36,16 @@ def main():
     ap.add_argument("--lls", default="results/long_pusch")
     ap.add_argument("--n-tb", type=int, default=400)
     ap.add_argument("--out", default="results/long_pusch/l2s_validation.json")
+    ap.add_argument("--only", default=None, help="comma-separated case names")
     a = ap.parse_args()
-    schemes = standard_schemes()
+    by = {s.name: s for s in standard_schemes()}
     res = {}
     for name, mcs, speed, ideal in CASES:
+        if a.only and name not in a.only.split(","):
+            continue
         ref = json.load(open(os.path.join(a.lls, name + ".json")))
         grids = [c["snr_db"] for c in ref["curves"]]
+        schemes = [by[c["scheme"]] for c in ref["curves"]]
         cfg = LinkConfig(tbs=tbs_for_mcs(10, mcs), speed_kmh=speed, ideal_ce=ideal)
         curves = simulate_bler(cfg, schemes, grids, a.n_tb, seed=11, predict=True)
         rows = []
