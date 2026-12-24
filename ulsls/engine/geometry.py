@@ -51,11 +51,14 @@ class ULGeometry:
 
 
 def pc_pathloss_db(drop: ULDrop) -> np.ndarray:
-    """PL of each UE for power control (``pusch_pc.pathloss_reference``)."""
+    """PL each UE uses for power control: ``pusch_pc.pathloss_reference``
+    plus the UE's estimation error (``pusch_pc.pl_error_std_db``)."""
     if drop.cfg.pusch_pc.pathloss_reference == "coupling":
-        return drop.coupling_loss_db
-    dl = drop.dl
-    return dl.per_ut(dl.pathloss_db + dl.shadow_fading_db + dl.penetration_db)
+        pl = drop.coupling_loss_db
+    else:
+        dl = drop.dl
+        pl = dl.per_ut(dl.pathloss_db + dl.shadow_fading_db + dl.penetration_db)
+    return pl if drop.pl_error_db is None else pl + drop.pl_error_db
 
 
 def equal_share_rbs(drop: ULDrop) -> np.ndarray:

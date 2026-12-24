@@ -20,6 +20,7 @@ Power control, SRS and the slot loop come in later milestones.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Optional
 
 import numpy as np
 from nrsls.engine.drop import LargeScaleDrop, generate_drop
@@ -33,6 +34,8 @@ class ULDrop:
     cfg: ULScenarioConfig
     dl: LargeScaleDrop              # the shared nrsls drop, unchanged
     noise_dbm: float                # gNB receiver noise over the carrier
+    # (U,) error of the UEs' pathloss estimate; None: exact
+    pl_error_db: Optional[np.ndarray] = None
 
     @property
     def n_ue(self) -> int:
@@ -69,9 +72,25 @@ class ULDrop:
         return np.nonzero(self.serving_cell == cell)[0]
 
 
+def side_rng(rng, key: int):
+    """A generator tied to ``rng``'s seed and ``key`` that leaves the state
+    and the spawn counter of ``rng`` alone: optional error models draw from
+    it, so switching them on or off changes no other random draw."""
+    ss = rng.bit_generator.seed_seq
+    return np.random.default_rng(np.random.SeedSequence(
+        ss.entropy, spawn_key=tuple(ss.spawn_key) + (key,)))
+
+
+PL_ERROR_KEY = 1_000_001            # side_rng keys, far from spawn()'s 0, 1, ...
+DMRS_KEY = 1_000_002
+
+
 def generate_ul_drop(cfg: ULScenarioConfig, rng,
                      keep_clusters: bool = False) -> ULDrop:
     """Large-scale drop of ``cfg.base`` plus its uplink view."""
     dl = generate_drop(cfg.base, rng, keep_clusters=keep_clusters)
     noise = link_budget.noise_power_dbm(cfg.bandwidth_hz, cfg.gnb_noise_figure_db)
-    return ULDrop(cfg=cfg, dl=dl, noise_dbm=float(noise))
+    std = cfg.pusch_pc.pl_error_std_db
+    err = (std * side_rng(rng, PL_ERROR_KEY).standard_normal(dl.ues.n)
+           if std > 0 else None)
+    return ULDrop(cfg=cfg, dl=dl, noise_dbm=float(noise), pl_error_db=err)
