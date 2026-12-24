@@ -11,6 +11,7 @@ The full plan, with the reasoning, is the project document
 | M3 | SRS estimation error and aging, non-codebook PUSCH, coherence types, full-power modes, closed-loop TPC | ablation table (done; closed-loop TPC not yet) |
 | M4 | UL MU-MIMO: SRS-based pairing, multi-UE IRC / SIC, MU OLLA | MU gain over SU (done) |
 | M5 | FTP traffic, UPT, notebook, CLI | FTP model 3 + UPT and CLI done ([results-m5-ftp.md](results-m5-ftp.md)); a notebook is not written |
+| M7 | Realistic power control and receiver: UE pathloss error, closed loop on received power, DM-RS channel and covariance estimation | open vs closed loop with errors, Dense Urban A vs TR 37.910 (done, [results-m7-realistic-pc.md](results-m7-realistic-pc.md)) |
 
 What is reused from `nrsls` and what is new is listed in the project
 document; the package layout follows `nrsls`:

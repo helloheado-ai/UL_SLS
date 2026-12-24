@@ -50,10 +50,11 @@ from nrsls.propagation.fast_fading import channel_batch, concat_clusters, subset
 
 from ..config.ul_scenario import ULScenarioConfig
 from ..power.pusch_pc import pusch_power_dbm, tpc_command, tpc_update
+from ..phy.dmrs import estimated_sinr, lmmse_estimate, sample_covariance
 from ..phy.precoding import (gram, select_noncodebook, select_precoder, sinr_from_gram,
                               ue_precoders)
 from .coverage import MCS_TABLE as cov_mcs_table, CoverageLink
-from .drop import generate_ul_drop
+from .drop import DMRS_KEY, generate_ul_drop, side_rng
 from .geometry import equal_share_rbs, pc_pathloss_db, ul_geometry
 
 
@@ -121,6 +122,16 @@ class ULFullBufferConfig:
     ftp_file_bytes: float = 0.5e6
     ftp_rate_per_ue: float = 0.0
     dmrs_re_per_rb: int = 24         # 1 + 1 additional DM-RS symbol, type 1
+    # receiver knowledge (phy/dmrs.py): 'ideal', or 'lmmse': the gNB combines on
+    # a DM-RS estimate whose noise averages over dmrs_avg_rb RBs (a frequency
+    # LMMSE filter reaches 1.5-3 RBs with the delay spreads of Dense Urban)
+    dmrs_estimation: str = "ideal"
+    dmrs_avg_rb: float = 2.0
+    # interference covariance of the combiner: 'ideal', or 'sample': from the
+    # DM-RS residuals of each RBG, with diagonal loading dmrs_cov_loading
+    # (share of the mean diagonal); needs dmrs_estimation = 'lmmse'
+    dmrs_covariance: str = "ideal"
+    dmrs_cov_loading: float = 0.01
     iot_forget: float = 0.1          # EWMA weight of the cell's interference covariance
     link_batch: int = 128
     # coverage mode (ulsls.engine.coverage): a UE whose predicted SINR on
@@ -186,6 +197,12 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         raise ValueError("traffic must be 'full_buffer' or 'ftp3'")
     if fb.srs_estimation not in ("ideal", "ls"):
         raise ValueError("srs_estimation must be 'ideal' or 'ls'")
+    if fb.dmrs_estimation not in ("ideal", "lmmse"):
+        raise ValueError("dmrs_estimation must be 'ideal' or 'lmmse'")
+    if fb.dmrs_covariance not in ("ideal", "sample"):
+        raise ValueError("dmrs_covariance must be 'ideal' or 'sample'")
+    if fb.dmrs_covariance == "sample" and fb.dmrs_estimation == "ideal":
+        raise ValueError("dmrs_covariance 'sample' needs dmrs_estimation 'lmmse'")
     base = cfg.base
     d = generate_ul_drop(cfg, rng, keep_clusters=True)
     dl, lay = d.dl, d.dl.layout
@@ -258,6 +275,7 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
     # closed loop: f per UE, the gNB's filtered PUSCH SINR per UE normalised
     # to 1 mW/RE (dB), and whether the UE's last PUSCH hit P_CMAX / P_min
     f_cl = np.zeros(n_ue)
+    pl_gnb = np.full(n_ue, np.nan)                 # the gNB's own PL measurement
     sinr_norm = np.full(n_ue, np.nan)
     at_max = np.zeros(n_ue, bool)
     at_min = np.zeros(n_ue, bool)
@@ -271,10 +289,17 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
     def tpc(u, m_rb):
         """The TPC command of a new grant of m_rb RBs: steer the predicted
         PUSCH SINR to the target, then update f."""
-        if not pc.closed_loop or np.isnan(sinr_norm[u]):
+        if not pc.closed_loop:
             return
-        _, psd = psd_mw(u, m_rb)
-        err = pc.tpc_target_sinr_db - (sinr_norm[u] + 10 * np.log10(psd))
+        if pc.tpc_loop == "power":
+            if np.isnan(pl_gnb[u]):
+                return
+            err = pc.alpha * pl_gnb[u] - (pc.alpha * pl[u] + f_cl[u])
+        else:
+            if np.isnan(sinr_norm[u]):
+                return
+            _, psd = psd_mw(u, m_rb)
+            err = pc.tpc_target_sinr_db - (sinr_norm[u] + 10 * np.log10(psd))
         acc = pc.tpc_accumulation
         delta = tpc_command(err if acc else f_cl[u] + err, acc)
         f_cl[u] = tpc_update(f_cl[u], delta, acc, at_max[u], at_min[u])
@@ -293,6 +318,7 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         return 10 ** (p_srs / 10) / n_u / (srs_bw * 12 / fb.srs_comb)
     srs_avg = 12 / fb.srs_comb * fb.rb_step * fb.srs_symbols
     srng = rng.spawn(1)[0]                                         # SRS noise stream
+    drng = side_rng(rng, DMRS_KEY)                                 # DM-RS noise stream
     ftp = fb.traffic == "ftp3"
     has_data = np.ones(n_ue, bool)
     if ftp:
@@ -379,6 +405,15 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                     e = (srng.standard_normal(h_true.shape)
                          + 1j * srng.standard_normal(h_true.shape)) / np.sqrt(2)
                     h_est = h_true + np.sqrt(var)[:, None, None] * e
+                if pc.closed_loop and pc.tpc_loop == "power":
+                    # SRS received power per port, noise removed -> PL
+                    p_h = np.mean(np.abs(h_est) ** 2)
+                    if fb.srs_estimation == "ls":
+                        p_h = p_h - np.mean(var)
+                    if p_h > 0:
+                        pl_u = -10 * np.log10(p_h * n0_mw)
+                        pl_gnb[u] = (pl_u if np.isnan(pl_gnb[u]) else
+                                     (1 - pc.tpc_filter) * pl_gnb[u] + pc.tpc_filter * pl_u)
                 hs = linv_avg[c] @ h_est                           # whitened estimate
                 g_hs = gram(hs)
                 if fb.srs_estimation == "ls":
@@ -542,15 +577,21 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         r_avg = (1 - fb.iot_forget) * r_avg + fb.iot_forget * r_cov
         if meas:
             iot_log.append(iot_now)
+        dmrs_sinr = (_dmrs_receiver([tb for tb in txs if not tb.get("cov")], r_cov,
+                                    rbg_mask, rbg_f, rb_per_rbg, fb, drng)
+                     if fb.dmrs_estimation == "lmmse" else {})
         for tb in txs:
             u, c = tb["ue"], tb["cell"]
             fm = np.nonzero(rbg_mask[tb["rbgs"]].any(axis=0))[0]
             g_self = tb.pop("_g")[fm]
-            r_u = r_cov[c][fm]
-            if len(own_g[c]) > 1:
-                r_u = r_u + own[c][fm] - g_self @ np.conj(np.swapaxes(g_self, -1, -2))
-            g = whitening(r_u) @ g_self
-            sinr_rx = mmse_sinr(g)
+            if id(tb) in dmrs_sinr:
+                sinr_rx = dmrs_sinr[id(tb)]
+            else:                    # ideal (coverage TBs: their L2S has the error)
+                r_u = r_cov[c][fm]
+                if len(own_g[c]) > 1:
+                    r_u = r_u + own[c][fm] - g_self @ np.conj(np.swapaxes(g_self, -1, -2))
+                g = whitening(r_u) @ g_self
+                sinr_rx = mmse_sinr(g)
             if tb.get("cov"):
                 cov.add_part(tb, np.maximum(sinr_rx[:, 0], 0.0), nrb_f[fm].astype(float),
                              speed_kmh[u])
@@ -712,6 +753,46 @@ def _mu_pair(u0, rbgs, served, busy, report, pf_avg, rb_per_rbg, rbg_mask, psd_m
     if per is None:
         return [(u0, rbgs, None)]
     return [(u, rbgs, p) for u, p in zip(members, per)]
+
+
+def _dmrs_receiver(txs, r_cov, rbg_mask, rbg_f, rb_per_rbg, fb, rng) -> dict:
+    """Post-combining SINR (F_tb, r) per transmission, keyed by id(tb), of a
+    receiver that knows the channels (and, with ``dmrs_covariance`` 'sample',
+    the interference covariance) from the DM-RS only."""
+    n_avg = fb.dmrs_re_per_rb * fb.dmrs_avg_rb
+    n_f, n_rx = r_cov.shape[1], r_cov.shape[-1]
+    out = {}
+    for c in sorted({tb["cell"] for tb in txs}):
+        mine = [tb for tb in txs if tb["cell"] == c]
+        linv = whitening(r_cov[c])
+        est, layers = [], np.zeros(len(rb_per_rbg))
+        err = np.zeros(n_f)                                # sum of c_l per point
+        for tb in mine:
+            on = rbg_mask[tb["rbgs"]].any(axis=0)
+            g = linv[on] @ tb["_g"][on]
+            ghat, var = lmmse_estimate(g, n_avg, rng)
+            est.append((on, g, ghat))
+            err[on] += var
+            layers[tb["rbgs"]] += tb["rank"]
+        r_hat = None
+        if fb.dmrs_covariance == "sample":
+            # DM-RS REs of the RBG less the dimensions spent on the channels
+            n_s = rb_per_rbg * (fb.dmrs_re_per_rb - layers / fb.dmrs_avg_rb)
+            r_hat = sample_covariance(linv, r_cov[c], rbg_f, n_s,
+                                      fb.dmrs_cov_loading, rng)
+        for i, tb in enumerate(mine):
+            on, g, ghat = est[i]
+            co = [[], []]                    # co-scheduled layers: true, estimated
+            for j, (on_j, *gs) in enumerate(est):
+                if j != i and (on & on_j).any():
+                    for lst, x in zip(co, gs):
+                        full = np.zeros((n_f, n_rx, x.shape[-1]), complex)
+                        full[on_j] = x
+                        lst.append(full[on])
+            co = [np.concatenate(x, axis=-1) if x else None for x in co]
+            out[id(tb)] = estimated_sinr(g, ghat, 1.0 + err[on], *co,
+                                         r_hat_w=None if r_hat is None else r_hat[on])
+    return out
 
 
 def _pf_allocate(cand, free, report, pf_avg, rb_per_rbg, psd_mw, max_ues=0, need=None,
