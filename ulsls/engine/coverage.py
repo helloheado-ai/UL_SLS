@@ -17,6 +17,9 @@ symbol:
   s (1 - m') / (1 + m' s / N_rx) with m' = lambda m; lambda = 1.75 is
   fitted to the bit-true link simulator (it absorbs the mismatch of a
   noisy estimate that the variance alone does not capture);
+  this is the only channel estimation error of a coverage-mode TB; the
+  engine's DM-RS receiver model (``dmrs_estimation``) leaves it out, and only
+  its covariance estimate (``dmrs_covariance``) lowers the SINR handed over;
 * DFT-s-OFDM: the SINR of every data symbol of an OFDM symbol is the
   unbiased MMSE-FDE value mu / (1 - mu), mu the mean of s / (1 + s) over
   the allocation.
@@ -89,6 +92,8 @@ class CoverageLink:
         self.slot_syms = [[(int(l), o, i) for o in range(ds.shape[0])
                            for i, l in enumerate(ds[o]) if l // 14 == j]
                           for j in range(self.n_slots)]
+        dm = self.sc.dmrs_symbols().ravel()
+        self.n_dmrs_part = [int(np.sum(dm // 14 == j)) for j in range(self.n_slots)]
         self._mse_cache = {}
 
     # --- resources --------------------------------------------------------
@@ -98,6 +103,11 @@ class CoverageLink:
         return tbs_mod.compute_tbs(12 * self.n_data_occ * self.n_tb_occ, m_rb,
                                    info.modulation_order,
                                    info.target_code_rate, 1)
+
+    def dmrs_re_per_rb(self, slot_part: int) -> int:
+        """REs per RB of the DM-RS symbols (type 1, no data in them) in part
+        ``slot_part``: the samples of a covariance estimate from that slot."""
+        return 12 * self.n_dmrs_part[slot_part]
 
     def e_occ(self, m_rb: int) -> int:
         """Coded bits per occasion (QPSK)."""

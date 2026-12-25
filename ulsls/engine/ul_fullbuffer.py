@@ -130,7 +130,9 @@ class ULFullBufferConfig:
     dmrs_avg_rb: float = 2.0
     # interference covariance of the combiner: 'ideal', or 'sample': from the
     # DM-RS residuals of each RBG, with diagonal loading dmrs_cov_loading
-    # (share of the mean diagonal); needs dmrs_estimation = 'lmmse'
+    # (share of the mean diagonal); needs dmrs_estimation = 'lmmse'.  Coverage-
+    # mode TBs take the covariance estimate only: their link abstraction already
+    # has the channel error of their own DM-RS pattern
     dmrs_covariance: str = "ideal"
     dmrs_cov_loading: float = 0.01
     iot_forget: float = 0.1          # EWMA weight of the cell's interference covariance
@@ -593,8 +595,7 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         r_avg = (1 - fb.iot_forget) * r_avg + fb.iot_forget * r_cov
         if meas:
             iot_log.append(iot_now)
-        dmrs_sinr = (_dmrs_receiver([tb for tb in txs if not tb.get("cov")], r_cov,
-                                    rbg_mask, rbg_f, rb_per_rbg, fb, drng)
+        dmrs_sinr = (_dmrs_receiver(txs, r_cov, rbg_mask, rbg_f, rb_per_rbg, fb, drng, cov)
                      if fb.dmrs_estimation == "lmmse" else {})
         for tb in txs:
             u, c = tb["ue"], tb["cell"]
@@ -602,7 +603,7 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
             g_self = tb.pop("_g")[fm]
             if id(tb) in dmrs_sinr:
                 sinr_rx = dmrs_sinr[id(tb)]
-            else:                    # ideal (coverage TBs: their L2S has the error)
+            else:                    # ideal (coverage TBs: see _dmrs_receiver)
                 r_u = r_cov[c][fm]
                 if len(own_g[c]) > 1:
                     r_u = r_u + own[c][fm] - g_self @ np.conj(np.swapaxes(g_self, -1, -2))
@@ -771,10 +772,18 @@ def _mu_pair(u0, rbgs, served, busy, report, pf_avg, rb_per_rbg, rbg_mask, psd_m
     return [(u, rbgs, p) for u, p in zip(members, per)]
 
 
-def _dmrs_receiver(txs, r_cov, rbg_mask, rbg_f, rb_per_rbg, fb, rng) -> dict:
+def _dmrs_receiver(txs, r_cov, rbg_mask, rbg_f, rb_per_rbg, fb, rng, cov=None) -> dict:
     """Post-combining SINR (F_tb, r) per transmission, keyed by id(tb), of a
     receiver that knows the channels (and, with ``dmrs_covariance`` 'sample',
-    the interference covariance) from the DM-RS only."""
+    the interference covariance) from the DM-RS only.
+
+    Coverage-mode TBs (``cov``, their CoverageLink) get no channel error here:
+    ``CoverageLink.symbol_sinr`` applies the error of the scheme's own DM-RS
+    pattern, and a second one would count it twice.  That error was fitted with
+    a known covariance, so the covariance estimate does apply to them, from the
+    DM-RS symbols the scheme has in this slot."""
+    if fb.dmrs_covariance == "ideal":
+        txs = [tb for tb in txs if not tb.get("cov")]
     n_avg = fb.dmrs_re_per_rb * fb.dmrs_avg_rb
     n_f, n_rx = r_cov.shape[1], r_cov.shape[-1]
     out = {}
@@ -782,18 +791,23 @@ def _dmrs_receiver(txs, r_cov, rbg_mask, rbg_f, rb_per_rbg, fb, rng) -> dict:
         mine = [tb for tb in txs if tb["cell"] == c]
         linv = whitening(r_cov[c])
         est, layers = [], np.zeros(len(rb_per_rbg))
+        n_re = np.full(len(rb_per_rbg), float(fb.dmrs_re_per_rb))    # DM-RS REs per RB
         err = np.zeros(n_f)                                # sum of c_l per point
         for tb in mine:
             on = rbg_mask[tb["rbgs"]].any(axis=0)
             g = linv[on] @ tb["_g"][on]
-            ghat, var = lmmse_estimate(g, n_avg, rng)
+            if tb.get("cov"):
+                ghat, var = g, 0.0
+                n_re[tb["rbgs"]] = cov.dmrs_re_per_rb(tb["part"])
+            else:
+                ghat, var = lmmse_estimate(g, n_avg, rng)
             est.append((on, g, ghat))
             err[on] += var
             layers[tb["rbgs"]] += tb["rank"]
         r_hat = None
         if fb.dmrs_covariance == "sample":
             # DM-RS REs of the RBG less the dimensions spent on the channels
-            n_s = rb_per_rbg * (fb.dmrs_re_per_rb - layers / fb.dmrs_avg_rb)
+            n_s = rb_per_rbg * (n_re - layers / fb.dmrs_avg_rb)
             r_hat = sample_covariance(linv, r_cov[c], rbg_f, n_s,
                                       fb.dmrs_cov_loading, rng)
         for i, tb in enumerate(mine):
