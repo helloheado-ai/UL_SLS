@@ -12,8 +12,8 @@ Every scheme sees the same drops.  Each finished (scheme, drop) is kept in
 ``--work``, so an interrupted campaign goes on where it stopped; the merged
 result of a scheme goes to ``<out>/<scheme>.json``.
 
-``--pl-error``, ``--dmrs`` and ``--dmrs-cov`` switch on the estimation errors of
-docs/results-m7-realistic-pc.md; the drops stay the same.  Give every setting
+``--pl-error``, ``--dmrs``, ``--dmrs-cov`` and ``--srs`` switch on the estimation
+errors of docs/results-m7-realistic-pc.md; the drops stay the same.  Give every setting
 its own ``--work``: a directory with runs of another setting is refused.
 """
 
@@ -52,7 +52,7 @@ def run_one(job):
     fb = ULFullBufferConfig(n_slots=slots, warmup_slots=warmup, channel_update_slots=1,
                             coverage_scheme=name, coverage_sinr_db=threshold, max_rank=1,
                             cache_rays=True, dmrs_estimation=err["dmrs"],
-                            dmrs_covariance=err["dmrs_cov"])
+                            dmrs_covariance=err["dmrs_cov"], srs_estimation=err["srs"])
     cfg = replace(scenario(), pusch_pc=PUSCHPowerControl(pl_error_std_db=err["pl_error_db"]))
     t0 = time.time()
     r = run_ul_full_buffer_drop(cfg, fb, np.random.default_rng([1 + d // 4, d % 4]))
@@ -78,6 +78,7 @@ def main():
                     help="std of the UEs' pathloss estimation error (dB)")
     ap.add_argument("--dmrs", default="ideal", choices=("ideal", "lmmse"))
     ap.add_argument("--dmrs-cov", default="ideal", choices=("ideal", "sample"))
+    ap.add_argument("--srs", default="ideal", choices=("ideal", "ls"))
     ap.add_argument("--work", default="/tmp/tboms_system")
     ap.add_argument("--out", default="results/tboms/system")
     a = ap.parse_args()
@@ -85,7 +86,7 @@ def main():
     drops, names = range(lo, hi + 1), a.schemes.split(";")
     os.makedirs(a.work, exist_ok=True)
     os.makedirs(a.out, exist_ok=True)
-    err = dict(pl_error_db=a.pl_error, dmrs=a.dmrs, dmrs_cov=a.dmrs_cov)
+    err = dict(pl_error_db=a.pl_error, dmrs=a.dmrs, dmrs_cov=a.dmrs_cov, srs=a.srs)
     setting = dict(slots=a.slots, warmup=a.warmup, threshold_db=a.threshold, **err)
     stamp = os.path.join(a.work, "setting.json")
     if not os.path.exists(stamp):
