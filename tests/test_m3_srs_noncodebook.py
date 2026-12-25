@@ -57,6 +57,10 @@ def test_bad_options():
         _run(precoding="hybrid")
     with pytest.raises(ValueError):
         _run(srs_estimation="mmse")
+    with pytest.raises(ValueError):
+        _run(srs_symbols=4, srs_repetition=3, srs_hop_rb=4)
+    with pytest.raises(ValueError):
+        _run(srs_symbols=4, srs_repetition=2)
 
 
 def test_sinr_from_gram_matches_channel_form():

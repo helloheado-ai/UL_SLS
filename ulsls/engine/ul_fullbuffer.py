@@ -57,6 +57,7 @@ from .coverage import MCS_TABLE as cov_mcs_table, CoverageLink
 from .drop import DMRS_KEY, generate_ul_drop, side_rng
 from .geometry import equal_share_rbs, pc_pathloss_db, ul_geometry
 from .ray_cache import RayCache
+from .srs import SRSTracker
 
 
 def default_rbg_size(n_rb: int) -> int:
@@ -92,7 +93,18 @@ class ULFullBufferConfig:
     srs_alpha: Optional[float] = None
     srs_bw_rb: Optional[int] = None
     srs_comb: int = 4
-    srs_symbols: int = 1
+    srs_symbols: int = 1             # SRS symbols per occasion (N_symb, TS 38.211 6.4.1.4)
+    # 'lmmse': the same LS estimate, then weighted against the noise with the
+    # UE's mean received power, which the gNB averages over the band and over
+    # occasions (weight srs_level_forget of a new one).  The predicted SINR is
+    # the mean over what the noise leaves open, instead of the raw estimate
+    srs_level_forget: float = 0.1
+    # frequency hopping (TS 38.211 6.4.1.4.3): the UE sounds srs_hop_rb RBs at a
+    # time (None: the whole SRS band), with its full power on them, and moves on
+    # every srs_repetition symbols (R; None: all symbols of the occasion).  The
+    # other RBs keep their last estimate
+    srs_hop_rb: Optional[int] = None
+    srs_repetition: Optional[int] = None
     mcs_table: int = 1               # 1: 64QAM, 2: 256QAM (TS 38.214 5.1.3.1)
     target_bler: float = 0.1
     olla_step_db: float = 0.5
@@ -202,8 +214,15 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         raise ValueError("precoding must be 'codebook', 'noncodebook' or 'svd'")
     if fb.traffic not in ("full_buffer", "ftp3"):
         raise ValueError("traffic must be 'full_buffer' or 'ftp3'")
-    if fb.srs_estimation not in ("ideal", "ls"):
-        raise ValueError("srs_estimation must be 'ideal' or 'ls'")
+    if fb.srs_estimation not in ("ideal", "ls", "lmmse"):
+        raise ValueError("srs_estimation must be 'ideal', 'ls' or 'lmmse'")
+    srs_rep = fb.srs_repetition or fb.srs_symbols
+    if fb.srs_symbols % srs_rep:
+        raise ValueError("srs_symbols must be a multiple of srs_repetition")
+    if fb.srs_hop_rb and (fb.srs_bw_rb or fb.srs_hop_rb % fb.rb_step):
+        raise ValueError("srs_hop_rb needs srs_bw_rb None and a multiple of rb_step")
+    if not fb.srs_hop_rb and srs_rep != fb.srs_symbols:
+        raise ValueError("srs_repetition below srs_symbols needs srs_hop_rb")
     if fb.dmrs_estimation not in ("ideal", "lmmse"):
         raise ValueError("dmrs_estimation must be 'ideal' or 'lmmse'")
     if fb.dmrs_covariance not in ("ideal", "sample"):
@@ -325,7 +344,7 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
 
     m_ref = equal_share_rbs(d)                                     # reference allocation
     # SRS: power per port and RE, REs averaged per channel point
-    srs_bw = fb.srs_bw_rb or n_rb
+    srs_bw = fb.srs_hop_rb or fb.srs_bw_rb or n_rb                 # per symbol
     srs_pc = replace(pc, p0_dbm=pc.p0_dbm if fb.srs_p0_dbm is None else fb.srs_p0_dbm,
                      alpha=pc.alpha if fb.srs_alpha is None else fb.srs_alpha)
 
@@ -334,7 +353,9 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         closed-loop state (srs-PowerControlAdjustmentStates sameAsFci2)."""
         p_srs = pusch_power_dbm(srs_pc, p_cmax, srs_bw, mu, pl, f_cl)
         return 10 ** (p_srs / 10) / n_u / (srs_bw * 12 / fb.srs_comb)
-    srs_avg = 12 / fb.srs_comb * fb.rb_step * fb.srs_symbols
+    srs_avg = 12 / fb.srs_comb * fb.rb_step * srs_rep
+    srs = SRSTracker(n_ue, first_rb, n_rb, fb, srs_rep, serving) if (
+        fb.srs_hop_rb or fb.srs_estimation == "lmmse") else None
     srng = rng.spawn(1)[0]                                         # SRS noise stream
     drng = side_rng(rng, DMRS_KEY)                                 # DM-RS noise stream
     ftp = fb.traffic == "ftp3"
@@ -418,27 +439,37 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                 _, psd_ref = psd_mw(u, m_ref[u])
                 h_true = h[u, 0]                                   # (F, n_s, n_u)
                 h_est = h_true
-                if fb.srs_estimation == "ls":
+                if fb.srs_estimation != "ideal":
                     var = in_lvl[c] / (srs_re[u] * srs_avg)    # (F,)
                     e = (srng.standard_normal(h_true.shape)
                          + 1j * srng.standard_normal(h_true.shape)) / np.sqrt(2)
                     h_est = h_true + np.sqrt(var)[:, None, None] * e
+                    if srs is not None:
+                        h_est, var = srs.update(u, slot // fb.srs_period_slots, h_est, var)
                 if pc.closed_loop and pc.tpc_loop == "power":
                     # SRS received power per port, noise removed -> PL
-                    p_h = np.mean(np.abs(h_est) ** 2)
-                    if fb.srs_estimation == "ls":
-                        p_h = p_h - np.mean(var)
+                    on = slice(None) if srs is None else np.isfinite(var)
+                    p_h = np.mean(np.abs(h_est[on]) ** 2)
+                    if fb.srs_estimation != "ideal":
+                        p_h = p_h - np.mean(var[on])
                     if p_h > 0:
                         pl_u = -10 * np.log10(p_h * n0_mw)
                         pl_gnb[u] = (pl_u if np.isnan(pl_gnb[u]) else
                                      (1 - pc.tpc_filter) * pl_gnb[u] + pc.tpc_filter * pl_u)
+                if fb.srs_estimation == "lmmse":
+                    h_est, var = srs.shrink(u, h_est, var)     # var: what stays open
                 hs = linv_avg[c] @ h_est                           # whitened estimate
                 g_hs = gram(hs)
-                if fb.srs_estimation == "ls":
+                if fb.srs_estimation == "lmmse":
+                    g_hs = g_hs + (var * np.real(np.einsum(
+                        "fij,fij->f", np.conj(linv_avg[c]), linv_avg[c])))[:, None, None] \
+                        * np.eye(n_u)
+                elif fb.srs_estimation == "ls":
                     # remove the estimation-noise bias E[E^H L^-H L^-1 E] =
                     # var tr(L^-H L^-1) I, which otherwise inflates every
                     # eigenvalue and pushes the rank up
-                    bias = var * np.real(np.einsum("fij,fij->f", np.conj(linv_avg[c]),
+                    seen = np.isfinite(var)                    # sounded at least once
+                    bias = np.where(seen, var, 0.0) * np.real(np.einsum("fij,fij->f", np.conj(linv_avg[c]),
                                                    linv_avg[c]))
                     g_hs = g_hs - bias[:, None, None] * np.eye(n_u)
                     # back to positive semidefinite: a negative eigenvalue
