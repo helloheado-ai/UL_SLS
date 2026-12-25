@@ -50,11 +50,14 @@ from nrsls.propagation.fast_fading import channel_batch, concat_clusters, subset
 
 from ..config.ul_scenario import ULScenarioConfig
 from ..power.pusch_pc import pusch_power_dbm, tpc_command, tpc_update
+from ..phy.dmrs import estimated_sinr, lmmse_estimate, sample_covariance
 from ..phy.precoding import (gram, select_noncodebook, select_precoder, sinr_from_gram,
                               ue_precoders)
 from .coverage import MCS_TABLE as cov_mcs_table, CoverageLink
-from .drop import generate_ul_drop
+from .drop import DMRS_KEY, generate_ul_drop, side_rng
 from .geometry import equal_share_rbs, pc_pathloss_db, ul_geometry
+from .ray_cache import RayCache
+from .srs import SRSTracker
 
 
 def default_rbg_size(n_rb: int) -> int:
@@ -90,7 +93,25 @@ class ULFullBufferConfig:
     srs_alpha: Optional[float] = None
     srs_bw_rb: Optional[int] = None
     srs_comb: int = 4
-    srs_symbols: int = 1
+    srs_symbols: int = 1             # SRS symbols per occasion (N_symb, TS 38.211 6.4.1.4)
+    # 'lmmse': the same LS estimate, then weighted against the noise with the
+    # UE's mean received power, which the gNB averages over the band and over
+    # occasions (weight srs_level_forget of a new one).  The predicted SINR is
+    # the mean over what the noise leaves open, instead of the raw estimate
+    srs_level_forget: float = 0.1
+    # frequency hopping (TS 38.211 6.4.1.4.3): the UE sounds srs_hop_rb RBs at a
+    # time (None: the whole SRS band), with its full power on them, and moves on
+    # every srs_repetition symbols (R; None: all symbols of the occasion).  The
+    # other RBs keep their last estimate
+    srs_hop_rb: Optional[int] = None
+    srs_repetition: Optional[int] = None
+    # what the SRS costs the PUSCH.  None: nothing.  'same': the last srs_symbols
+    # symbols of an SRS slot carry no PUSCH in any cell (the SRS of the UEs of a
+    # cell fill the band), and a repetition or TBoMS that touches an SRS slot uses
+    # the shorter allocation in both its slots, as NR has one symbol allocation for
+    # all slots.  'per_slot': every slot loses only its own SRS symbols
+    # (lls/long_pusch.py, shorten_for_srs)
+    srs_cost: Optional[str] = None
     mcs_table: int = 1               # 1: 64QAM, 2: 256QAM (TS 38.214 5.1.3.1)
     target_bler: float = 0.1
     olla_step_db: float = 0.5
@@ -121,8 +142,24 @@ class ULFullBufferConfig:
     ftp_file_bytes: float = 0.5e6
     ftp_rate_per_ue: float = 0.0
     dmrs_re_per_rb: int = 24         # 1 + 1 additional DM-RS symbol, type 1
+    # receiver knowledge (phy/dmrs.py): 'ideal', or 'lmmse': the gNB combines on
+    # a DM-RS estimate whose noise averages over dmrs_avg_rb RBs (a frequency
+    # LMMSE filter reaches 1.5-3 RBs with the delay spreads of Dense Urban)
+    dmrs_estimation: str = "ideal"
+    dmrs_avg_rb: float = 2.0
+    # interference covariance of the combiner: 'ideal', or 'sample': from the
+    # DM-RS residuals of each RBG, with diagonal loading dmrs_cov_loading
+    # (share of the mean diagonal); needs dmrs_estimation = 'lmmse'.  Coverage-
+    # mode TBs take the covariance estimate only: their link abstraction already
+    # has the channel error of their own DM-RS pattern
+    dmrs_covariance: str = "ideal"
+    dmrs_cov_loading: float = 0.01
     iot_forget: float = 0.1          # EWMA weight of the cell's interference covariance
     link_batch: int = 128
+    # keep every ray's static terms in memory and only advance the Doppler
+    # phases (engine/ray_cache.py): the same channel, several times faster when
+    # channel_update_slots is small, at ~70 MB per drop for 1 x 4 ports
+    cache_rays: bool = False
     # coverage mode (ulsls.engine.coverage): a UE whose predicted SINR on
     # its grant is below coverage_sinr_db sends with this link-level scheme
     # (e.g. 'Rep x2, pos1', 'Long 28, 2 DM-RS', '1 slot, pos1'); None: off.
@@ -184,8 +221,25 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         raise ValueError("precoding must be 'codebook', 'noncodebook' or 'svd'")
     if fb.traffic not in ("full_buffer", "ftp3"):
         raise ValueError("traffic must be 'full_buffer' or 'ftp3'")
-    if fb.srs_estimation not in ("ideal", "ls"):
-        raise ValueError("srs_estimation must be 'ideal' or 'ls'")
+    if fb.srs_estimation not in ("ideal", "ls", "lmmse"):
+        raise ValueError("srs_estimation must be 'ideal', 'ls' or 'lmmse'")
+    srs_rep = fb.srs_repetition or fb.srs_symbols
+    if fb.srs_symbols % srs_rep:
+        raise ValueError("srs_symbols must be a multiple of srs_repetition")
+    if fb.srs_hop_rb and (fb.srs_bw_rb or fb.srs_hop_rb % fb.rb_step):
+        raise ValueError("srs_hop_rb needs srs_bw_rb None and a multiple of rb_step")
+    if not fb.srs_hop_rb and srs_rep != fb.srs_symbols:
+        raise ValueError("srs_repetition below srs_symbols needs srs_hop_rb")
+    if fb.srs_cost not in (None, "same", "per_slot"):
+        raise ValueError("srs_cost must be None, 'same' or 'per_slot'")
+    if fb.srs_cost and fb.srs_symbols > 4:
+        raise ValueError("srs_cost supports up to 4 SRS symbols")
+    if fb.dmrs_estimation not in ("ideal", "lmmse"):
+        raise ValueError("dmrs_estimation must be 'ideal' or 'lmmse'")
+    if fb.dmrs_covariance not in ("ideal", "sample"):
+        raise ValueError("dmrs_covariance must be 'ideal' or 'sample'")
+    if fb.dmrs_covariance == "sample" and fb.dmrs_estimation == "ideal":
+        raise ValueError("dmrs_covariance 'sample' needs dmrs_estimation 'lmmse'")
     base = cfg.base
     d = generate_ul_drop(cfg, rng, keep_clusters=True)
     dl, lay = d.dl, d.dl.layout
@@ -241,13 +295,19 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
     n_s, n_u = bs.n_ports, ue_ant.n_ports
     max_rank = min(fb.max_rank, n_u, n_s)
 
+    link_sets = [np.arange(a, min(a + fb.link_batch, len(pos)))
+                 for a in range(0, len(pos), fb.link_batch)]
+    ray_caches = ([RayCache(subset_clusters(cl_all, pos[fl]), bearing[fl], bs, ue_ant,
+                            f_hz, vel[fl], lam, d3d[fl]) for fl in link_sets]
+                  if fb.cache_rays else None)
+
     def channels(t):
         """UL channels (U, 1+K, F, n_s, n_u) at time t."""
         h = np.empty((len(pos), n_f, n_u, n_s), np.complex64)
-        for a in range(0, len(pos), fb.link_batch):
-            fl = np.arange(a, min(a + fb.link_batch, len(pos)))
-            h[fl] = channel_batch(subset_clusters(cl_all, pos[fl]), bearing[fl], bs,
-                                  ue_ant, f_hz, t, vel[fl], lam, d3d[fl])
+        for i, fl in enumerate(link_sets):
+            h[fl] = (ray_caches[i].at(t) if ray_caches else
+                     channel_batch(subset_clusters(cl_all, pos[fl]), bearing[fl], bs,
+                                   ue_ant, f_hz, t, vel[fl], lam, d3d[fl]))
         h *= amp.reshape(-1)[:, None, None, None]
         return np.swapaxes(h, -1, -2).reshape(n_ue, k + 1, n_f, n_s, n_u)
 
@@ -258,23 +318,36 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
     # closed loop: f per UE, the gNB's filtered PUSCH SINR per UE normalised
     # to 1 mW/RE (dB), and whether the UE's last PUSCH hit P_CMAX / P_min
     f_cl = np.zeros(n_ue)
+    pl_gnb = np.full(n_ue, np.nan)                 # the gNB's own PL measurement
     sinr_norm = np.full(n_ue, np.nan)
     at_max = np.zeros(n_ue, bool)
     at_min = np.zeros(n_ue, bool)
     tpc_log = []
 
+    psd_memo = {}
+
     def psd_mw(u, m_rb):
         """(P_PUSCH [dBm], power per RE [mW]) of UE u on m_rb RBs."""
-        p = float(pusch_power_dbm(pc, p_cmax, m_rb, mu, pl[u], f_cl[u]))
-        return p, 10 ** (p / 10) / (12 * m_rb)
+        key = (u, m_rb, f_cl[u])
+        if key not in psd_memo:
+            p = float(pusch_power_dbm(pc, p_cmax, m_rb, mu, pl[u], f_cl[u]))
+            psd_memo[key] = p, 10 ** (p / 10) / (12 * m_rb)
+        return psd_memo[key]
 
     def tpc(u, m_rb):
         """The TPC command of a new grant of m_rb RBs: steer the predicted
         PUSCH SINR to the target, then update f."""
-        if not pc.closed_loop or np.isnan(sinr_norm[u]):
+        if not pc.closed_loop:
             return
-        _, psd = psd_mw(u, m_rb)
-        err = pc.tpc_target_sinr_db - (sinr_norm[u] + 10 * np.log10(psd))
+        if pc.tpc_loop == "power":
+            if np.isnan(pl_gnb[u]):
+                return
+            err = pc.alpha * pl_gnb[u] - (pc.alpha * pl[u] + f_cl[u])
+        else:
+            if np.isnan(sinr_norm[u]):
+                return
+            _, psd = psd_mw(u, m_rb)
+            err = pc.tpc_target_sinr_db - (sinr_norm[u] + 10 * np.log10(psd))
         acc = pc.tpc_accumulation
         delta = tpc_command(err if acc else f_cl[u] + err, acc)
         f_cl[u] = tpc_update(f_cl[u], delta, acc, at_max[u], at_min[u])
@@ -282,7 +355,7 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
 
     m_ref = equal_share_rbs(d)                                     # reference allocation
     # SRS: power per port and RE, REs averaged per channel point
-    srs_bw = fb.srs_bw_rb or n_rb
+    srs_bw = fb.srs_hop_rb or fb.srs_bw_rb or n_rb                 # per symbol
     srs_pc = replace(pc, p0_dbm=pc.p0_dbm if fb.srs_p0_dbm is None else fb.srs_p0_dbm,
                      alpha=pc.alpha if fb.srs_alpha is None else fb.srs_alpha)
 
@@ -291,8 +364,11 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         closed-loop state (srs-PowerControlAdjustmentStates sameAsFci2)."""
         p_srs = pusch_power_dbm(srs_pc, p_cmax, srs_bw, mu, pl, f_cl)
         return 10 ** (p_srs / 10) / n_u / (srs_bw * 12 / fb.srs_comb)
-    srs_avg = 12 / fb.srs_comb * fb.rb_step * fb.srs_symbols
+    srs_avg = 12 / fb.srs_comb * fb.rb_step * srs_rep
+    srs = SRSTracker(n_ue, first_rb, n_rb, fb, srs_rep, serving) if (
+        fb.srs_hop_rb or fb.srs_estimation == "lmmse") else None
     srng = rng.spawn(1)[0]                                         # SRS noise stream
+    drng = side_rng(rng, DMRS_KEY)                                 # DM-RS noise stream
     ftp = fb.traffic == "ftp3"
     has_data = np.ones(n_ue, bool)
     if ftp:
@@ -316,6 +392,7 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
 
     # --- link adaptation ---
     n_re = tbs_mod.re_per_rb(14, fb.dmrs_re_per_rb, 0)
+    n_lost = fb.srs_symbols if fb.srs_cost else 0                  # in an SRS slot
     la = LinkAdaptation(n_ue, fb.mcs_table, fb.target_bler, n_re, fb.olla_step_db,
                         fast_gain=fb.olla_fast_gain, fast_samples=fb.olla_fast_samples)
     la_mu = LinkAdaptation(n_ue, fb.mcs_table, fb.target_bler, n_re, fb.olla_step_db,
@@ -327,7 +404,7 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         if n_u != 1 or fb.mu_mimo:
             raise ValueError("coverage mode needs 1-port UEs and SU-MIMO")
         cov = CoverageLink(fb.coverage_scheme, n_s, scs, base.carrier_freq_hz,
-                           fb.target_bler)
+                           fb.target_bler, srs_per_slot=fb.srs_cost == "per_slot")
         la_cov = LinkAdaptation(n_ue, fb.mcs_table, fb.target_bler, n_re,
                                 fb.olla_step_db, fast_gain=fb.olla_fast_gain,
                                 fast_samples=fb.olla_fast_samples)
@@ -353,6 +430,11 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         if slot % fb.channel_update_slots == 0:
             h = channels(slot * t_slot)
         meas = slot >= fb.warmup_slots
+        # data REs per RB of this slot, and the SRS symbols in each slot of a
+        # coverage-mode transmission that starts here
+        n_re_slot = n_re - (12 * n_lost if slot % fb.srs_period_slots == 0 else 0)
+        lost = tuple(n_lost if (slot + j) % fb.srs_period_slots == 0 else 0
+                     for j in range(cov.n_slots)) if cov else ()
         if ftp:
             while n_arrived < arr_t.size and arr_t[n_arrived] < slot * t_slot:
                 u = arr_u[n_arrived]
@@ -374,18 +456,37 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                 _, psd_ref = psd_mw(u, m_ref[u])
                 h_true = h[u, 0]                                   # (F, n_s, n_u)
                 h_est = h_true
-                if fb.srs_estimation == "ls":
+                if fb.srs_estimation != "ideal":
                     var = in_lvl[c] / (srs_re[u] * srs_avg)    # (F,)
                     e = (srng.standard_normal(h_true.shape)
                          + 1j * srng.standard_normal(h_true.shape)) / np.sqrt(2)
                     h_est = h_true + np.sqrt(var)[:, None, None] * e
+                    if srs is not None:
+                        h_est, var = srs.update(u, slot // fb.srs_period_slots, h_est, var)
+                if pc.closed_loop and pc.tpc_loop == "power":
+                    # SRS received power per port, noise removed -> PL
+                    on = slice(None) if srs is None else np.isfinite(var)
+                    p_h = np.mean(np.abs(h_est[on]) ** 2)
+                    if fb.srs_estimation != "ideal":
+                        p_h = p_h - np.mean(var[on])
+                    if p_h > 0:
+                        pl_u = -10 * np.log10(p_h * n0_mw)
+                        pl_gnb[u] = (pl_u if np.isnan(pl_gnb[u]) else
+                                     (1 - pc.tpc_filter) * pl_gnb[u] + pc.tpc_filter * pl_u)
+                if fb.srs_estimation == "lmmse":
+                    h_est, var = srs.shrink(u, h_est, var)     # var: what stays open
                 hs = linv_avg[c] @ h_est                           # whitened estimate
                 g_hs = gram(hs)
-                if fb.srs_estimation == "ls":
+                if fb.srs_estimation == "lmmse":
+                    g_hs = g_hs + (var * np.real(np.einsum(
+                        "fij,fij->f", np.conj(linv_avg[c]), linv_avg[c])))[:, None, None] \
+                        * np.eye(n_u)
+                elif fb.srs_estimation == "ls":
                     # remove the estimation-noise bias E[E^H L^-H L^-1 E] =
                     # var tr(L^-H L^-1) I, which otherwise inflates every
                     # eigenvalue and pushes the rank up
-                    bias = var * np.real(np.einsum("fij,fij->f", np.conj(linv_avg[c]),
+                    seen = np.isfinite(var)                    # sounded at least once
+                    bias = np.where(seen, var, 0.0) * np.real(np.einsum("fij,fij->f", np.conj(linv_avg[c]),
                                                    linv_avg[c]))
                     g_hs = g_hs - bias[:, None, None] * np.eye(n_u)
                     # back to positive semidefinite: a negative eigenvalue
@@ -441,6 +542,8 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
             if tb["due"] <= slot and free[tb["cell"], tb["rbgs"]].all() and not busy[tb["ue"]]:
                 free[tb["cell"], tb["rbgs"]] = False
                 busy[tb["ue"]] = True
+                if tb.get("cov"):
+                    tb["lost"] = lost
                 txs.append(tb)
             else:
                 still.append(tb)
@@ -452,7 +555,7 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                 continue
             need = ({u: float(unsched[u]) for u in cand} if ftp else None)
             alloc = _pf_allocate(cand, free[c], report, pf_avg, rb_per_rbg, psd_mw,
-                                 fb.max_ues_per_slot, need, n_re, se_cap if ftp else 0.0)
+                                 fb.max_ues_per_slot, need, n_re_slot, se_cap if ftp else 0.0)
             groups = [[(u, rbgs, None)] for u, rbgs in alloc.items()]
             if fb.mu_mimo:
                 for u in alloc:
@@ -482,8 +585,8 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                     if (cov is not None and sinr_db_mu is None
                             and pred_db < fb.coverage_sinr_db):
                         mcs = cov.select_mcs(10 ** ((pred_db - la_cov.offset[u]) / 10),
-                                             m_rb, speed_kmh[u])
-                        tb = cov.new_tb(mcs, m_rb)
+                                             m_rb, speed_kmh[u], lost)
+                        tb = cov.new_tb(mcs, m_rb, lost)
                         tb.update(ue=u, cell=c, rbgs=np.asarray(rbgs), rank=1, w=w,
                                   w_per_f=False, info=mcs_tables.get_mcs(mcs, cov_mcs_table),
                                   ntx=0, due=slot, psd=psd, p_dbm=p_dbm, loop=la_cov)
@@ -493,8 +596,8 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                             cov_rbs.append(m_rb)
                     else:
                         tb = make_tb(l_a, u, c, rank, w, False, sinr_db, np.asarray(rbgs),
-                                     rb_per_rbg, n_re, fb.mcs_table, slot,
-                                     psd=psd, p_dbm=p_dbm, loop=l_a)
+                                     rb_per_rbg, n_re_slot, fb.mcs_table, slot,
+                                     psd=psd, p_dbm=p_dbm, loop=l_a, tbs_re=n_re_slot)
                     busy[u] = True
                     if ftp:
                         tb["payload"] = int(min(tb["bits"], unsched[u]))
@@ -542,15 +645,20 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         r_avg = (1 - fb.iot_forget) * r_avg + fb.iot_forget * r_cov
         if meas:
             iot_log.append(iot_now)
+        dmrs_sinr = (_dmrs_receiver(txs, r_cov, rbg_mask, rbg_f, rb_per_rbg, fb, drng, cov)
+                     if fb.dmrs_estimation == "lmmse" else {})
         for tb in txs:
             u, c = tb["ue"], tb["cell"]
             fm = np.nonzero(rbg_mask[tb["rbgs"]].any(axis=0))[0]
             g_self = tb.pop("_g")[fm]
-            r_u = r_cov[c][fm]
-            if len(own_g[c]) > 1:
-                r_u = r_u + own[c][fm] - g_self @ np.conj(np.swapaxes(g_self, -1, -2))
-            g = whitening(r_u) @ g_self
-            sinr_rx = mmse_sinr(g)
+            if id(tb) in dmrs_sinr:
+                sinr_rx = dmrs_sinr[id(tb)]
+            else:                    # ideal (coverage TBs: see _dmrs_receiver)
+                r_u = r_cov[c][fm]
+                if len(own_g[c]) > 1:
+                    r_u = r_u + own[c][fm] - g_self @ np.conj(np.swapaxes(g_self, -1, -2))
+                g = whitening(r_u) @ g_self
+                sinr_rx = mmse_sinr(g)
             if tb.get("cov"):
                 cov.add_part(tb, np.maximum(sinr_rx[:, 0], 0.0), nrb_f[fm].astype(float),
                              speed_kmh[u])
@@ -565,7 +673,10 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                     cov_lost += (not ok) and tb["ntx"] >= fb.harq_max_tx
             else:
                 first = tb["ntx"] == 0
-                ok = decode_tb(tb, None, fm, rbg_f, nrb_f, rng, sinr=sinr_rx)
+                # a retransmission on fewer (more) REs than the TB was sized for
+                # repeats only a part of its bits (some of them twice)
+                ok = decode_tb(tb, None, fm, rbg_f, nrb_f, rng,
+                               sinr=sinr_rx * (n_re_slot / tb["tbs_re"]))
             if first and not tb.get("cov"):
                 # gNB PUSCH SINR measurement (DM-RS): the sum over layers of
                 # the post-IRC SINR, averaged over the band, which tracks the
@@ -712,6 +823,59 @@ def _mu_pair(u0, rbgs, served, busy, report, pf_avg, rb_per_rbg, rbg_mask, psd_m
     if per is None:
         return [(u0, rbgs, None)]
     return [(u, rbgs, p) for u, p in zip(members, per)]
+
+
+def _dmrs_receiver(txs, r_cov, rbg_mask, rbg_f, rb_per_rbg, fb, rng, cov=None) -> dict:
+    """Post-combining SINR (F_tb, r) per transmission, keyed by id(tb), of a
+    receiver that knows the channels (and, with ``dmrs_covariance`` 'sample',
+    the interference covariance) from the DM-RS only.
+
+    Coverage-mode TBs (``cov``, their CoverageLink) get no channel error here:
+    ``CoverageLink.symbol_sinr`` applies the error of the scheme's own DM-RS
+    pattern, and a second one would count it twice.  That error was fitted with
+    a known covariance, so the covariance estimate does apply to them, from the
+    DM-RS symbols the scheme has in this slot."""
+    if fb.dmrs_covariance == "ideal":
+        txs = [tb for tb in txs if not tb.get("cov")]
+    n_avg = fb.dmrs_re_per_rb * fb.dmrs_avg_rb
+    n_f, n_rx = r_cov.shape[1], r_cov.shape[-1]
+    out = {}
+    for c in sorted({tb["cell"] for tb in txs}):
+        mine = [tb for tb in txs if tb["cell"] == c]
+        linv = whitening(r_cov[c])
+        est, layers = [], np.zeros(len(rb_per_rbg))
+        n_re = np.full(len(rb_per_rbg), float(fb.dmrs_re_per_rb))    # DM-RS REs per RB
+        err = np.zeros(n_f)                                # sum of c_l per point
+        for tb in mine:
+            on = rbg_mask[tb["rbgs"]].any(axis=0)
+            g = linv[on] @ tb["_g"][on]
+            if tb.get("cov"):
+                ghat, var = g, 0.0
+                n_re[tb["rbgs"]] = cov.dmrs_re_per_rb(tb["part"])
+            else:
+                ghat, var = lmmse_estimate(g, n_avg, rng)
+            est.append((on, g, ghat))
+            err[on] += var
+            layers[tb["rbgs"]] += tb["rank"]
+        r_hat = None
+        if fb.dmrs_covariance == "sample":
+            # DM-RS REs of the RBG less the dimensions spent on the channels
+            n_s = rb_per_rbg * (n_re - layers / fb.dmrs_avg_rb)
+            r_hat = sample_covariance(linv, r_cov[c], rbg_f, n_s,
+                                      fb.dmrs_cov_loading, rng)
+        for i, tb in enumerate(mine):
+            on, g, ghat = est[i]
+            co = [[], []]                    # co-scheduled layers: true, estimated
+            for j, (on_j, *gs) in enumerate(est):
+                if j != i and (on & on_j).any():
+                    for lst, x in zip(co, gs):
+                        full = np.zeros((n_f, n_rx, x.shape[-1]), complex)
+                        full[on_j] = x
+                        lst.append(full[on])
+            co = [np.concatenate(x, axis=-1) if x else None for x in co]
+            out[id(tb)] = estimated_sinr(g, ghat, 1.0 + err[on], *co,
+                                         r_hat_w=None if r_hat is None else r_hat[on])
+    return out
 
 
 def _pf_allocate(cand, free, report, pf_avg, rb_per_rbg, psd_mw, max_ues=0, need=None,

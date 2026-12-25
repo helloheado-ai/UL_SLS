@@ -30,9 +30,11 @@ class PUSCHPowerControl:
         P_PUSCH = min(P_CMAX, P0 + 10 log10(2^mu M_RB) + alpha PL + Delta_TF + f)
 
     ``p0_dbm`` is P_O_PUSCH (nominal + UE-specific) per RB at 15 kHz SCS.
-    The defaults (P0 = -86 dBm, alpha = 0.9) are the values commonly used in
-    3GPP macro uplink evaluations; neither M.2412 nor TR 37.910 lists them,
-    so milestone M1 checks them against the 3GPP evaluation assumptions.
+    No 3GPP or ITU-R text prescribes P0 and alpha: TS 38.331 only bounds them,
+    and M.2412 and TR 37.910 do not state them.  The defaults (P0 = -86 dBm,
+    alpha = 0.9) are among the values that companies used for Dense Urban
+    configuration A in the IMT-2020 evaluation; docs/results-m7-realistic-pc.md
+    lists the sources and a sensitivity sweep.
     """
 
     p0_dbm: float = -86.0
@@ -55,6 +57,16 @@ class PUSCHPowerControl:
     # cell (antenna gains included, as in the 3GPP / M.2412 evaluations),
     # 'pathloss' = PL_b + SF + penetration loss only
     pathloss_reference: str = "coupling"
+    # error of the UE's pathloss estimate: every UE has a constant error
+    # ~ N(0, pl_error_std_db^2) for the whole drop (the higher-layer filtered
+    # RSRP of TS 38.213 7.1.1 hardly moves within a run); 0: exact
+    pl_error_std_db: float = 0.0
+    # what the closed loop steers: 'sinr', the measured PUSCH SINR to
+    # tpc_target_sinr_db for every UE; 'power', the UE's power to
+    # P0 + alpha PL with the PL the gNB measures on the SRS (the transmit power
+    # is known from the power headroom report), which keeps the fractional
+    # power control and only removes the UE's estimation error
+    tpc_loop: str = "sinr"
 
     def __post_init__(self):
         if not any(abs(self.alpha - a) < 1e-9 for a in ALPHA_VALUES):
@@ -63,6 +75,10 @@ class PUSCHPowerControl:
             raise ValueError("pathloss_reference must be 'coupling' or 'pathloss'")
         if not 0.0 < self.tpc_filter <= 1.0:
             raise ValueError("tpc_filter must be in (0, 1]")
+        if self.pl_error_std_db < 0:
+            raise ValueError("pl_error_std_db must not be negative")
+        if self.tpc_loop not in ("sinr", "power"):
+            raise ValueError("tpc_loop must be 'sinr' or 'power'")
 
 
 @dataclass

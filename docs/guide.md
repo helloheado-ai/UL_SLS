@@ -13,8 +13,11 @@ OLLA from `nrsls` (NR_DL_SLS) and adds the uplink pieces.
 | `power/pusch_pc.py` | PUSCH power, P_CMAX clipping, power headroom, TPC commands and f(i) | TS 38.213 7.1.1, 7.7.1 |
 | `engine/geometry.py` | full-load uplink geometry and IoT, multi-drop driver | |
 | `phy/codebook_ul.py` | 2- and 4-port uplink TPMI tables with Rel-15 power scaling, coherence subsets, full power | TS 38.211 6.3.1.5, TS 38.214 6.1.1.1 |
+| `phy/dmrs.py` | DM-RS based receiver: channel estimation error, sample covariance, SINR of the combiner built from them | TS 38.214 6.2.2 |
 | `phy/precoding.py` | TPMI / rank selection, non-codebook SRI selection, SVD reference | TS 38.214 6.1.1.1-2 |
 | `engine/ul_fullbuffer.py` | the slot loop: SRS, power-aware PF, MU-MIMO pairing, gNB MMSE-IRC, MIESM, HARQ, OLLA, FTP model 3 | |
+| `engine/srs.py` | SRS frequency hopping, long-term received power, noise-aware estimate | TS 38.211 6.4.1.4 |
+| `engine/coverage.py` | coverage mode: repetition, TBoMS and 28-symbol long PUSCH for UEs below a SINR threshold | TS 38.214 6.1.2.1, TS 38.212 6.2.5 |
 
 ## The slot loop in one paragraph
 
@@ -44,6 +47,43 @@ f = {-4, -1, +1, +4} dB without. A positive step is not accumulated once the
 UE is at P_CMAX, nor a negative one at `p_min_dbm`. SRS power follows the
 same f. Retransmissions carry no TPC.
 
+`tpc_loop="power"` steers something else: the UE's power, to P0 + alpha PL
+with the pathloss the gNB measures itself. It takes the PL from the received
+SRS power (filtered with `tpc_filter`) and the transmit power the UE reports in
+its power headroom report. The fractional power control keeps its shape and
+the loop only removes the UE's own estimation error.
+
+## Estimation errors
+
+All are off by default, and a run without them gives the same numbers as
+before they existed. They draw from their own random streams, so two runs
+of one seed differ only by the error model.
+
+| Error | Setting | Model |
+| --- | --- | --- |
+| UE pathloss estimate | `PUSCHPowerControl(pl_error_std_db=3)`, `--pl-error 3` | one N(0, std^2) error per UE, constant over the drop, added to PL (so it enters the power times alpha) |
+| SRS channel estimate | `srs_estimation="ls"`, `--srs ls` | least squares with noise and interference at the SRS power |
+| SRS, noise-aware | `srs_estimation="lmmse"`, `--srs lmmse` | the same estimate, weighted against its noise with the UE's received power averaged over occasions (`srs_level_forget`), `engine/srs.py` |
+| DM-RS channel estimate | `dmrs_estimation="lmmse"`, `--dmrs lmmse` | per layer and frequency point, LMMSE-weighted; noise averaged over `dmrs_avg_rb` RBs (default 2) |
+| Interference covariance | `dmrs_covariance="sample"`, `--dmrs-cov sample` | sample covariance of the DM-RS residuals of each RBG, diagonal loading `dmrs_cov_loading` |
+
+For cell-edge UEs, prefer `srs_estimation="lmmse"`, a hopping SRS, or both. A
+power-limited UE that sounds the whole band in one symbol is far below the noise, and
+the raw estimate then reads noise as signal. `srs_hop_rb=4, srs_symbols=4,
+srs_repetition=1` sounds four parts of 4 RBs per occasion at full power
+(TS 38.211 6.4.1.4.3).
+
+The SRS costs the PUSCH nothing by default. `srs_cost="same"` takes the SRS symbols from
+the PUSCH of every cell. NR has one symbol allocation for all slots of a repetition or
+TBoMS, so both slots of such a coverage-mode grant get shorter when one of them has SRS;
+`srs_cost="per_slot"` lifts that. SRS between two bundled slots ends the DM-RS bundling
+(`shorten_for_srs` in `lls/long_pusch.py`).
+
+With a `coverage_scheme` set, coverage-mode UEs skip the DM-RS channel error of
+this table: their link abstraction (`engine/coverage.py`) already contains the
+error of the scheme's own DM-RS pattern. The covariance estimate applies to them,
+with the DM-RS symbols the scheme has in each slot. The other UEs get both.
+
 ## Command line
 
 ```bash
@@ -58,6 +98,11 @@ python run_ul_sls.py sim --precoding noncodebook --mu --ue-ports 2 --srs ls
 
 # closed-loop TPC steering the measured PUSCH SINR to 24 dB
 python run_ul_sls.py sim --srs ls --closed-loop --tpc-target 24 [--tpc-absolute]
+
+# 3 dB pathloss estimation error, corrected by a loop on the received power,
+# with a receiver that estimates channels and covariance from the DM-RS
+python run_ul_sls.py sim --srs ls --pl-error 3 --closed-loop --tpc-loop power \
+    --dmrs lmmse --dmrs-cov sample
 
 # FTP model 3, 0.5 MB files, 2 files/s per UE, 400 slots
 python run_ul_sls.py sim --traffic ftp3 --rate 2 --slots 400 --srs ls
@@ -86,5 +131,5 @@ about 3 to 4 minutes on one core; MU-MIMO adds about 30 %.
 
 ## Not modelled yet
 
-Delta_TF, TPC by DCI format 2_2 for UEs without grants, DFT-s-OFDM,
-DM-RS channel estimation error at the receiver, and UE EVM.
+Delta_TF, TPC by DCI format 2_2 for UEs without grants, DFT-s-OFDM, UE EVM,
+and the UE's transmit power tolerance (TS 38.101-1 6.3.4).

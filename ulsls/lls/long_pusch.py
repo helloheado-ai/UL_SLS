@@ -1,4 +1,4 @@
-"""Link-level PUSCH simulator for long PUSCH vs PUSCH repetition.
+"""Link-level PUSCH simulator for long PUSCH vs TBoMS vs PUSCH repetition.
 
 One UE, one transmit port, ``n_rx`` gNB receive antennas, a TR 38.901 TDL
 channel that evolves over the whole transmission (sum-of-sinusoids Doppler
@@ -10,6 +10,11 @@ same PRBs for the same two slots, at the same transmit power per RE:
 * **repetition** (PUSCH repetition type A, TS 38.214 6.1.2.1): the TB is
   rate matched to one slot and sent once per slot, with the RV sequence
   {0, 2, 3, 1}; every slot carries its own DM-RS;
+* **TBoMS** (Rel-17 TB processing over multiple slots, TS 38.214 6.1.2.1
+  and TS 38.212 6.2.5): one TB rate matched over both slots with a single
+  RV: the second slot goes on reading the circular buffer where the first
+  one stopped.  Each slot keeps its own 14-symbol PUSCH format (DM-RS
+  positions, bit interleaver);
 * **long PUSCH**: one PUSCH of up to 28 symbols over the two slots, the TB
   rate matched once to all of its data REs (one RV, one circular-buffer
   read, a lower code rate), with its own DM-RS pattern.
@@ -22,9 +27,9 @@ channel is estimated by separable 2-D LMMSE: frequency Wiener filtering of
 each DM-RS symbol's LS estimates with the channel's frequency correlation,
 then time Wiener interpolation over the DM-RS symbols of the estimation
 window with Jakes correlation J0(2 pi f_D dt).  The window is one
-repetition (each slot estimated on its own, Rel-15 repetition) or the
-whole transmission (joint estimation: a long PUSCH, or repetition with
-Rel-17 DM-RS bundling).  Statistics (power-delay profile, Doppler) are
+slot (each slot estimated on its own: Rel-15 repetition, TBoMS) or the
+whole transmission (joint estimation: a long PUSCH, or repetition / TBoMS
+with Rel-17 DM-RS bundling).  Statistics (power-delay profile, Doppler) are
 known to the receiver; ``ideal_ce`` replaces the estimate with the true
 channel.
 
@@ -65,6 +70,13 @@ class PUSCHScheme:
     back; ``dmrs`` are the DM-RS symbol indices within one transmission;
     transmission i uses RV ``rv[i % len(rv)]``.  ``joint_ce``: estimate the
     channel jointly over all transmissions (long PUSCH; DM-RS bundling).
+    ``tboms``: the ``n_occasions`` slots form one TBoMS: they share the RV
+    ``rv[0]`` and slot i continues the circular-buffer read of slot i - 1.
+
+    ``layout``: the symbols in use when they are not the full slots, one (data
+    symbols, DM-RS symbols) per transmission, counted from the start of the
+    first one (:func:`shorten_for_srs`).  ``breaks``: symbols at which the
+    phase continuity ends, so that no channel estimate spans them.
     """
 
     name: str
@@ -73,24 +85,83 @@ class PUSCHScheme:
     dmrs: tuple
     rv: tuple = (0, 2, 3, 1)
     joint_ce: bool = False
+    tboms: bool = False
+    layout: tuple = ()
+    breaks: tuple = ()
 
     @property
     def total_symbols(self) -> int:
         return self.n_symbols * self.n_occasions
 
-    def data_symbols(self) -> np.ndarray:
-        """Absolute data-symbol indices of each transmission, (occ, n)."""
+    def data_symbols(self):
+        """Absolute data-symbol indices of each transmission, (occ, n); a list
+        of arrays with a ``layout``, whose transmissions can differ in length."""
+        if self.layout:
+            return [np.array(data) for data, _ in self.layout]
         d = [l for l in range(self.n_symbols) if l not in self.dmrs]
         return np.array([[o * self.n_symbols + l for l in d]
                          for o in range(self.n_occasions)])
 
-    def dmrs_symbols(self) -> np.ndarray:
+    def dmrs_symbols(self):
+        """Absolute DM-RS symbols of each transmission, like ``data_symbols``."""
+        if self.layout:
+            return [np.array(dmrs) for _, dmrs in self.layout]
         return np.array([[o * self.n_symbols + l for l in self.dmrs]
                          for o in range(self.n_occasions)])
+
+    def window(self) -> np.ndarray:
+        """(total symbols,) the channel-estimation window of each symbol: one
+        transmission, or everything between two ``breaks`` with ``joint_ce``."""
+        l = np.arange(self.total_symbols)
+        if self.joint_ce:
+            return np.searchsorted(np.array(self.breaks, int), l, side="right")
+        return l // self.n_symbols
 
     @property
     def dmrs_overhead(self) -> float:
         return len(self.dmrs) / self.n_symbols
+
+
+def shorten_for_srs(scheme: PUSCHScheme, lost: Sequence[int],
+                    per_slot: bool = False) -> PUSCHScheme:
+    """``scheme`` when the last ``lost[j]`` symbols of its slot j carry SRS.
+
+    NR does not rate match a PUSCH around SRS: a UE sends its SRS after the PUSCH
+    and its DM-RS (TS 38.214 6.2.1), so the PUSCH allocation of that slot ends
+    before the SRS.  Repetition type A and TBoMS apply one symbol allocation to all
+    their slots (6.1.2.1), so one SRS slot shortens the others as well;
+    ``per_slot`` lifts that and lets every slot lose its own SRS symbols only.  A
+    long PUSCH, one allocation over both slots, always loses only those.
+
+    DM-RS stay at the positions of TS 38.211 Table 6.4.1.1.3-3 (mapping type A,
+    one single-symbol DM-RS or pos1) for the new length.  The UE sounds in the SRS
+    symbols itself.  SRS between two slots of the transmission is another uplink
+    transmission between them, which ends the DM-RS bundling window (6.1.7); a gap
+    without it does not (up to 13 symbols).
+    """
+    n = scheme.total_symbols // 14
+    lost = [int(x) for x in lost]
+    if len(lost) != n or min(lost) < 0 or max(lost) > 4:
+        raise ValueError("lost needs 0 to 4 symbols for every slot of the scheme")
+    if not any(lost):
+        return scheme
+    length = [14 - x for x in lost]
+    if scheme.n_occasions == n and not per_slot:
+        length = [min(length)] * n
+    dmrs = scheme.dmrs_symbols().ravel()
+    slots = []
+    for j in range(n):
+        pos = tuple(int(l) % 14 for l in dmrs if l // 14 == j)
+        if pos not in ((2,), (2, 11)):
+            raise ValueError(f"no shortened format for the DM-RS of {scheme.name!r}")
+        if len(pos) == 2:
+            pos = (2, 11 if length[j] >= 13 else 9)
+        slots.append((tuple(14 * j + l for l in range(length[j]) if l not in pos),
+                      tuple(14 * j + l for l in pos)))
+    if scheme.n_occasions == 1:
+        slots = [tuple(sum((s[i] for s in slots), ()) for i in (0, 1))]
+    return replace(scheme, layout=tuple(slots),
+                   breaks=tuple(14 * (j + 1) for j in range(n - 1) if lost[j]))
 
 
 def standard_schemes() -> list:
@@ -100,7 +171,8 @@ def standard_schemes() -> list:
     2 (additional position pos0) or 2 and 11 (pos1).  The 28-symbol long
     PUSCH patterns: 4 DM-RS at the positions repetition pos1 uses (isolates
     coding and joint estimation from overhead), and 3, 2 or 1 DM-RS spread
-    evenly.
+    evenly.  TBoMS uses the one-slot DM-RS positions in both slots, with and
+    without DM-RS bundling.
     """
     return [
         PUSCHScheme("1 slot, pos1", 14, 1, (2, 11)),
@@ -113,6 +185,12 @@ def standard_schemes() -> list:
         PUSCHScheme("Long 28, 3 DM-RS", 28, 1, (4, 13, 23), joint_ce=True),
         PUSCHScheme("Long 28, 2 DM-RS", 28, 1, (6, 20), joint_ce=True),
         PUSCHScheme("Long 28, 1 DM-RS", 28, 1, (13,), joint_ce=True),
+        PUSCHScheme("TBoMS x2, pos1", 14, 2, (2, 11), tboms=True),
+        PUSCHScheme("TBoMS x2, pos0", 14, 2, (2,), tboms=True),
+        PUSCHScheme("TBoMS x2, pos1, bundled", 14, 2, (2, 11), joint_ce=True,
+                    tboms=True),
+        PUSCHScheme("TBoMS x2, pos0, bundled", 14, 2, (2,), joint_ce=True,
+                    tboms=True),
     ]
 
 
@@ -195,23 +273,19 @@ def ce_filters(cfg: LinkConfig, scheme: PUSCHScheme, ch: TDLChannel,
     ef = np.clip(1.0 - np.real(np.einsum("kp,kp->k", wf, r_kp.conj())), 0, 1)
 
     L = scheme.total_symbols
-    dm = scheme.dmrs_symbols()                        # (occ, D_occ)
-    alld = dm.ravel()
+    alld = np.concatenate(scheme.dmrs_symbols())
+    win = scheme.window()
     fd, ts = cfg.doppler_hz, cfg.symbol_s
     wt = np.zeros((L, alld.size))
     mse = np.zeros((L, cfg.n_sc))
     e_bar = float(ef.mean())
-    for occ in range(scheme.n_occasions):
-        lo = occ * scheme.n_symbols
-        syms = range(0, L) if scheme.joint_ce else range(lo, lo + scheme.n_symbols)
-        cols = np.arange(alld.size) if scheme.joint_ce else \
-            np.arange(occ * dm.shape[1], (occ + 1) * dm.shape[1])
+    for w_id in np.unique(win):
+        syms = np.flatnonzero(win == w_id)
+        cols = np.flatnonzero(win[alld] == w_id)
         td = alld[cols]
         r_dd = j0(2 * np.pi * fd * ts * (td[:, None] - td[None, :]))
         inv = np.linalg.inv(r_dd + e_bar * np.eye(td.size))
         for l in syms:
-            if not scheme.joint_ce and not lo <= l < lo + scheme.n_symbols:
-                continue
             r_l = j0(2 * np.pi * fd * ts * (l - td))
             w = r_l @ inv
             wt[l, cols] = w
@@ -221,7 +295,7 @@ def ce_filters(cfg: LinkConfig, scheme: PUSCHScheme, ch: TDLChannel,
 
 def estimate_channel(cfg, scheme, filt: _CEFilters, h, noise, noise_var):
     """Channel estimate on every symbol, (B, L, K, R)."""
-    alld = scheme.dmrs_symbols().ravel()
+    alld = np.concatenate(scheme.dmrs_symbols())
     pil_sd = np.sqrt(noise_var / 10 ** (cfg.dmrs_boost_db / 10))
     ls = h[:, alld, ::2, :] + pil_sd * noise[:, alld, ::2, :]   # (B, D, P, R)
     hf = np.einsum("kp,bdpr->bdkr", filt.wf, ls)
@@ -322,13 +396,16 @@ class BlerCurve:
 
 
 def scheme_code(cfg: LinkConfig, scheme: PUSCHScheme):
-    """(CodeParams, E per transmission, rate-matching index arrays)."""
-    n_data = scheme.n_symbols - len(scheme.dmrs)
-    e = n_data * cfg.n_sc * QM
-    cp = code_params(cfg.tbs, cfg.tbs / e)
+    """(CodeParams, E of the first transmission, rate-matching index arrays)."""
+    n_e = [len(d) * cfg.n_sc * QM for d in scheme.data_symbols()]
+    e = n_e[0]
+    cp = code_params(cfg.tbs, cfg.tbs / (sum(n_e) if scheme.tboms else e))
     if cp.c != 1:
         raise NotImplementedError("one code block per TB only")
-    idx = [rate_match_indices(cp, e, scheme.rv[o % len(scheme.rv)], QM)
+    if scheme.tboms:
+        return cp, e, [rate_match_indices(cp, n_e[o], scheme.rv[0], QM, n_prev=sum(n_e[:o]))
+                       for o in range(scheme.n_occasions)]
+    idx = [rate_match_indices(cp, n_e[o], scheme.rv[o % len(scheme.rv)], QM)
            for o in range(scheme.n_occasions)]
     return cp, e, idx
 
@@ -412,12 +489,12 @@ def simulate_bler(cfg: LinkConfig, schemes: Sequence[PUSCHScheme],
         done += bsz
     out = []
     for si, sc in enumerate(schemes):
-        cp, e, _ = scheme_code(cfg, sc)
+        cp, _, idx = scheme_code(cfg, sc)
         grid = _grid(snr_db, si)
         out.append(BlerCurve(sc.name, np.asarray(grid, float), err[si] / done,
                              np.full(len(grid), done),
                              (cfg.tbs + (24 if cfg.tbs > 3824 else 16))
-                             / (e * sc.n_occasions),
+                             / sum(i.size for i in idx),
                              sc.dmrs_overhead, cp.zc,
                              extra=({"l2s_bler": pred[si] / done} if predict else {})))
     return out

@@ -151,13 +151,21 @@ def rv_start(cp: CodeParams, rv: int) -> int:
     return (num * ncb // (den * zc)) * zc
 
 
-def rate_match_indices(cp: CodeParams, e: int, rv: int, qm: int) -> np.ndarray:
+def rate_match_indices(cp: CodeParams, e: int, rv: int, qm: int,
+                       n_prev: int = 0) -> np.ndarray:
     """Positions in the circular buffer d (length N) of the E transmitted
     bits, in transmission order (after the Qm-row bit interleaver).
 
     Bit selection reads d from k0 cyclically, skipping filler bits (clause
     5.4.2.1); the interleaver writes the E bits row by row into Qm rows of
     E/Qm and reads them column by column (5.4.2.2).
+
+    ``n_prev``: coded bits the earlier slots of a TB over multiple slots
+    (TBoMS) have already read.  Clause 6.2.5 (Rel-17) rate matches a TBoMS
+    slot by slot: k0 of Table 5.4.2.1-2 holds for the first slot, and each
+    later slot starts at (k0' + H + tau) mod N_cb, i.e. right after the last
+    bit of the previous slot (H bits, tau skipped fillers).  Only the
+    interleaver restarts in every slot.
     """
     if e % qm:
         raise ValueError("E must be a multiple of Qm")
@@ -169,6 +177,7 @@ def rate_match_indices(cp: CodeParams, e: int, rv: int, qm: int) -> np.ndarray:
     valid[fill_lo:fill_hi] = False
     order = (k0 + np.arange(ncb)) % ncb
     order = order[valid[order]]                 # one pass without filler
+    order = np.roll(order, -(n_prev % order.size))
     reps = math.ceil(e / order.size)
     sel = np.tile(order, reps)[:e]
     # interleaver: f[i + j*Qm] = e[i*E/Qm + j]

@@ -63,13 +63,22 @@ def main(argv=None):
                     help="PUSCH SINR target of the TPC loop [dB]")
     ap.add_argument("--tpc-absolute", action="store_true",
                     help="absolute TPC (tpc-Accumulation disabled)")
+    ap.add_argument("--tpc-loop", default="sinr", choices=("sinr", "power"),
+                    help="steer the PUSCH SINR to --tpc-target, or the power to "
+                         "P0 + alpha PL with the gNB's PL measurement")
+    ap.add_argument("--pl-error", type=float, default=0.0, metavar="STD_DB",
+                    help="std of the UEs' pathloss estimation error [dB]")
     ap.add_argument("--slots", type=int, default=200)
     ap.add_argument("--warmup", type=int, default=60)
     ap.add_argument("--precoding", default="codebook",
                     choices=("codebook", "noncodebook", "svd"))
     ap.add_argument("--coherence", default="full", choices=("full", "partial", "non"))
     ap.add_argument("--full-power", action="store_true")
-    ap.add_argument("--srs", default="ideal", choices=("ideal", "ls"))
+    ap.add_argument("--srs", default="ideal", choices=("ideal", "ls", "lmmse"))
+    ap.add_argument("--dmrs", default="ideal", choices=("ideal", "lmmse"),
+                    help="channel knowledge of the gNB's PUSCH receiver")
+    ap.add_argument("--dmrs-cov", default="ideal", choices=("ideal", "sample"),
+                    help="interference covariance of the gNB's PUSCH receiver")
     ap.add_argument("--mu", action="store_true")
     ap.add_argument("--mcs-table", type=int, default=1, choices=(1, 2))
     ap.add_argument("--traffic", default="full_buffer", choices=("full_buffer", "ftp3"))
@@ -86,13 +95,16 @@ def main(argv=None):
                         pusch_pc=PUSCHPowerControl(
                             p0_dbm=a.p0, alpha=a.alpha, closed_loop=a.closed_loop,
                             tpc_target_sinr_db=a.tpc_target,
-                            tpc_accumulation=not a.tpc_absolute), **base)
+                            tpc_accumulation=not a.tpc_absolute,
+                            tpc_loop=a.tpc_loop, pl_error_std_db=a.pl_error), **base)
     t = time.time()
     out = {"preset": a.preset, "drops": a.drops, "seed": a.seed, "p0": a.p0,
            "alpha": a.alpha, "p_max": a.p_max, "ue_ports": a.ue_ports,
-           "closed_loop": a.closed_loop}
+           "closed_loop": a.closed_loop, "pl_error_std_db": a.pl_error}
     if a.closed_loop:
-        out.update(tpc_target_db=a.tpc_target, tpc_accumulation=not a.tpc_absolute)
+        out.update(tpc_loop=a.tpc_loop, tpc_accumulation=not a.tpc_absolute)
+        if a.tpc_loop == "sinr":
+            out.update(tpc_target_db=a.tpc_target)
     if a.mode == "geometry":
         s = run_ul_large_scale(cfg, a.drops, seed=a.seed, n_jobs=a.jobs)
         out.update(n_ue=int(s.geometry_db.size),
@@ -106,6 +118,7 @@ def main(argv=None):
         fb = ULFullBufferConfig(
             n_slots=a.slots, warmup_slots=a.warmup, precoding=a.precoding,
             coherence=a.coherence, full_power=a.full_power, srs_estimation=a.srs,
+            dmrs_estimation=a.dmrs, dmrs_covariance=a.dmrs_cov,
             mu_mimo=a.mu, mcs_table=a.mcs_table, traffic=a.traffic,
             ftp_rate_per_ue=a.rate, ftp_file_bytes=a.file_mb * 1e6,
             **_parse_set(a.set, ULFullBufferConfig))
@@ -113,7 +126,7 @@ def main(argv=None):
         out.update({k: v for k, v in r.items() if k not in ("drops", "ue_se", "file_upt_bps")})
         out["ue_se_all"] = r["ue_se"].tolist()
         out.update(precoding=a.precoding, coherence=a.coherence, full_power=a.full_power,
-                   srs=a.srs, mu=a.mu, traffic=a.traffic, rate=a.rate,
+                   srs=a.srs, dmrs=a.dmrs, dmrs_cov=a.dmrs_cov, mu=a.mu, traffic=a.traffic, rate=a.rate,
                    n_ue=int(r["ue_se"].size), slots=a.slots)
     out["runtime_s"] = round(time.time() - t)
     print(json.dumps(out, indent=1))

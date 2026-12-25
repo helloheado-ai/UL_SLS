@@ -53,6 +53,8 @@ at 20 dB, 21 / 51 / 20 / 9 % at 24 dB and 14 / 33 / 20 / 33 % at 28 dB.
    PA or gain error, no fast-fading mismatch on the large-scale estimate).
    In the real system the closed loop corrects those errors. Here it can
    only move the operating point, which is a per-UE target choice.
+   [results-m7-realistic-pc.md](results-m7-realistic-pc.md) adds a pathloss
+   error, and there closed loop does gain.
 
 ## Not modelled
 
