@@ -317,7 +317,8 @@ of about 0.2 dB; the pos0 bundled formats lose about 0.1 dB in the same way.
   continuity and constant power over the two slots.
 - Two consecutive uplink slots with all 28 symbols are available. TBoMS also
   works over the non-consecutive uplink slots of a TDD pattern and next to SRS
-  or PUCCH symbols. A 28-symbol PUSCH does not, and neither case is modelled.
+  or PUCCH symbols. A 28-symbol PUSCH does not, and neither case is modelled here;
+  [`results-tboms-errors.md`](results-tboms-errors.md) adds the SRS symbols.
 - N = 2 slots only. TBoMS allows up to 8 slots, where the low-rate gain of
   bundling and the TB-size effect may both be larger.
 - One code block per TB, ideal CRC, known channel statistics, QPSK.

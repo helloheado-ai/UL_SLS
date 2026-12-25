@@ -42,6 +42,11 @@ mode. This study repeats them with the error models of
 
   So the loss of the gain with a noisy SRS came from the modelled SRS, not from a limit of
   edge UEs. Details are [below](#with-an-estimated-srs).
+- **It holds when the SRS takes its symbols from the PUSCH, too.** The hopping SRS of the last
+  row then costs every scheme 3.3 % of cell throughput. Bundled TBoMS gains +64 % (+50 to
+  +74) and the long PUSCH +79 % (+57 to +87) over Rel-15 repetition. TBoMS pays a little
+  more than the long PUSCH, because NR gives both its slots the same symbols, so one
+  SRS slot shortens both. Details are [below](#with-the-srs-symbols-taken-from-the-pusch).
 
 ## Is the channel estimation error counted twice?
 
@@ -241,7 +246,7 @@ Gain of bundled TBoMS over Rel-15 repetition:
 ![Gain by SRS set-up](tboms-srs-gain.png)
 
 - **With both changes the gain is all there**, for every scheme of the study: long PUSCH +61 %
-  (+50 to +70), bundled repetition +30 % (+22 to +37), TBoMS without bundling +16 % (+1 to
+  (+50 to +70), bundled repetition +29 % (+22 to +37), TBoMS without bundling +16 % (0 to
   +26) at the 5th percentile. Bundled TBoMS and the long PUSCH stay equal (0.7 %, interval
   contains zero) and 23 to 24 % ahead of bundled repetition.
 - **The standard SRS alone brings back the outage gain, but not the 5th percentile.** The edge
@@ -260,14 +265,136 @@ throughput against one part per symbol, because the estimates grow old.
 
 ### Limits of the SRS model
 
-- **SRS symbols are not taken from the PUSCH.** Four symbols every 10 slots are 2.9 % of the
-  uplink symbols, against 0.7 % for one, if all PUSCH stays clear of them.
-- **A 28-symbol PUSCH cannot share a slot pair with an SRS**, and a TBoMS slot would have to be
-  shortened. The model lets both overlap, which favours the long PUSCH more.
+- The runs of this section leave the SRS symbols to the PUSCH as well. The next section
+  takes them away.
 - All UEs use the same SRS set-up. A real gNB would keep a wideband SRS for UEs near the site.
 - The hops follow a simple spread order, not the formula of the specification, and the last
   part covers the 3 RBs that the 48-RB configuration leaves out.
 - The coverage decision still uses the SRS only, not HARQ feedback or PUSCH measurements.
+
+## With the SRS symbols taken from the PUSCH
+
+The hopping SRS uses the last 4 symbols of every 10th slot, 2.9 % of all symbols. A two-slot
+transmission that touches such a slot loses more than that, and it is not obvious that every
+scheme loses the same. `srs_cost` now models it, and the runs above are repeated with it.
+
+### What NR prescribes
+
+- **The PUSCH ends before the SRS.** A UE sends its SRS after the PUSCH and its DM-RS in the
+  same slot ([TS 38.214 6.2.1, as quoted here](https://patents.justia.com/patent/20220029764)).
+  The 10 UEs of an average cell, each on other 4 RBs, fill up to 40 of the 51 RBs of a
+  symbol with SRS, so no PUSCH of any cell uses these 4 symbols. 10 symbols are left, with
+  DM-RS at symbols 2 and 9.
+- **One symbol allocation for all slots.** Repetition uses
+  [the same symbols in each slot](https://patents.justia.com/patent/11659576) (TS 38.214
+  6.1.2.1). TBoMS is taken to follow the same rule; the Rel-17 text could not be opened here,
+  and the runs without the rule cover the other case. If one slot has SRS, both slots are 10
+  symbols long, and 4 symbols of the other slot stay empty.
+- **SRS between the two slots ends the bundling.** A gap of up to 13 symbols keeps the phase
+  continuity, but
+  [another uplink transmission in it](https://patents.justia.com/patent/20250048272) does not
+  (TS 38.214 6.1.7). Every UE here sounds in every SRS slot, so a grant that starts in one is
+  received with separate channel estimates per slot.
+- **The long PUSCH is not in NR**, so its rule is an assumption: one allocation that skips the
+  4 SRS symbols, with 24 symbols left, and two estimation windows if the gap is in the middle.
+
+| Two-slot grant | Repetition, TBoMS: data symbols | Long PUSCH: data symbols | joint channel estimate |
+| --- | --- | --- | --- |
+| no SRS slot (8 of 10 starting slots) | 12 + 12 | 24 | yes |
+| SRS at the end of the second slot | 8 + 8 | 20 | yes |
+| SRS at the end of the first slot | 8 + 8 | 20 | no |
+
+The scheduler knows the format and picks the MCS for it, so the transport block shrinks. A
+retransmission can fall on another format than the first transmission, and then repeats fewer
+or more bits.
+
+### Link level
+
+Loss in required SNR at 10 % BLER for a fixed transport block, against full slots, in dB
+(10 PRB, 3 km/h, bit-true decoder, 5,000 TBs per point, 90 % intervals within +-0.04 dB):
+
+| Scheme | SRS after slot 2, TBS 552 | TBS 1064 | SRS between the slots, TBS 552 | TBS 1064 |
+| --- | --- | --- | --- | --- |
+| Rel-15 repetition | 1.58 | 1.97 | 1.59 | 1.98 |
+| Repetition, bundled | 1.66 | 2.01 | 1.92 | 2.18 |
+| TBoMS, bundled | 1.65 | 1.97 | 1.91 | 2.13 |
+| Long PUSCH, 4 DM-RS | 0.73 | 0.84 | 0.98 | 1.05 |
+
+- **Repetition and TBoMS lose 1.6 to 2.2 dB in such a grant, the long PUSCH 0.7 to 1.1 dB**,
+  because it keeps 20 data symbols instead of 16.
+- **SRS between the slots takes away the bundling gain.** Bundled repetition is then no better
+  than Rel-15 repetition (within 0.03 dB); with the SRS after the second slot it keeps 0.15 to
+  0.22 dB.
+- The link abstraction of the system runs overstates the loss of the shortened formats by up
+  to 0.2 dB against the decoder, for all schemes alike within 0.1 dB.
+
+### Result
+
+3 dB pathloss error, DM-RS estimates, hopping SRS with the noise-aware estimate, 24 drops, the
+same 2,705 UEs. "Only the SRS slot shortened" lifts the NR rule of one allocation for both slots. It
+shows what the rule costs, and does not change the long PUSCH.
+
+| SRS cost | Scheme | bits per grant | 5th pct (kbit/s) | 10th pct | median | below 50 kbit/s | cell (Mbit/s) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| none | Rel-15 repetition | 134 | 14.0 | 28.4 | 606 | 13.3 % | 44.70 |
+| none | repetition, bundled | 147 | 18.1 | 35.2 | 611 | 11.9 % | 44.72 |
+| none | TBoMS, not bundled | 147 | 16.2 | 40.5 | 611 | 11.5 % | 44.73 |
+| none | TBoMS, bundled | 162 | 22.3 | 45.9 | 613 | 10.8 % | 44.82 |
+| none | long PUSCH, 4 DM-RS | 162 | 22.4 | 46.3 | 613 | 10.8 % | 44.81 |
+| NR rule | Rel-15 repetition | 125 | 12.4 | 27.0 | 582 | 14.0 % | 43.22 |
+| NR rule | repetition, bundled | 139 | 16.6 | 31.4 | 582 | 12.5 % | 43.25 |
+| NR rule | TBoMS, not bundled | 137 | 14.3 | 36.2 | 586 | 12.6 % | 43.25 |
+| NR rule | TBoMS, bundled | 150 | 20.4 | 41.9 | 585 | 11.5 % | 43.29 |
+| NR rule | long PUSCH, 4 DM-RS | 155 | 22.3 | 44.0 | 591 | 11.1 % | 43.32 |
+| only the SRS slot | Rel-15 repetition | 129 | 13.4 | 27.7 | 582 | 13.5 % | 43.20 |
+| only the SRS slot | repetition, bundled | 142 | 17.1 | 31.9 | 592 | 12.5 % | 43.23 |
+| only the SRS slot | TBoMS, not bundled | 142 | 15.9 | 38.0 | 582 | 12.1 % | 43.23 |
+| only the SRS slot | TBoMS, bundled | 154 | 22.8 | 43.9 | 590 | 11.1 % | 43.30 |
+
+Gain over Rel-15 repetition:
+
+| Scheme | SRS costs nothing | NR: both slots shortened | only the SRS slot shortened |
+| --- | --- | --- | --- |
+| **5th percentile (%)** | | | |
+| TBoMS, bundled | +60 (+51 to +69) | +64 (+50 to +74) | +70 (+45 to +79) |
+| Long PUSCH, 4 DM-RS | +61 (+50 to +70) | +79 (+57 to +87) | +66 (+54 to +79) |
+| Repetition, bundled | +29 (+22 to +37) | +34 (+22 to +41) | +27 (+22 to +40) |
+| TBoMS, not bundled | +16 (+0 to +26) | +15 (-8 to +25) | +18 (+0 to +29) |
+| **10th percentile (%)** | | | |
+| TBoMS, bundled | +62 (+54 to +67) | +55 (+49 to +62) | +58 (+52 to +66) |
+| Long PUSCH, 4 DM-RS | +63 (+53 to +67) | +63 (+54 to +69) | +59 (+52 to +67) |
+| Repetition, bundled | +24 (+12 to +31) | +16 (+10 to +23) | +15 (+12 to +22) |
+| TBoMS, not bundled | +43 (+34 to +48) | +34 (+29 to +43) | +37 (+32 to +46) |
+| **below 50 kbit/s (points)** | | | |
+| TBoMS, bundled | -2.6 (-3.0 to -2.1) | -2.5 (-3.0 to -2.0) | -2.4 (-2.9 to -2.0) |
+| Long PUSCH, 4 DM-RS | -2.5 (-3.0 to -2.1) | -2.9 (-3.4 to -2.4) | -2.4 (-2.9 to -2.0) |
+| Repetition, bundled | -1.4 (-1.8 to -1.0) | -1.5 (-1.9 to -1.0) | -1.0 (-1.5 to -0.6) |
+| TBoMS, not bundled | -1.8 (-2.2 to -1.4) | -1.4 (-1.8 to -0.9) | -1.4 (-1.9 to -1.0) |
+
+![Gain with the SRS cost](tboms-srs-cost.png)
+
+- **The gains hold.** With the NR rule, no change of a gain over Rel-15 repetition is resolved, for
+  any scheme and any of these three KPIs. Repetition loses the same symbols as TBoMS.
+- **The SRS costs every scheme 3.3 to 3.4 % of cell throughput**, which is the share of data REs
+  that it takes (48 of 1,440 per RB in 10 slots). The 5th percentile of the edge UEs falls by 8 to
+  12 % for repetition and TBoMS with the NR rule, and by 1 % (-10 to +3) for the long PUSCH.
+- **The long PUSCH now has a small lead over bundled TBoMS:** +5.0 % (+0.5 to +7.5) at the 10th
+  percentile and -0.4 points (-0.7 to -0.1) of UEs below 50 kbit/s. At the 5th percentile it is
+  not resolved, +9 % (-4 to +16).
+- **That lead is the price of the rule of one allocation.** With only the SRS slot shortened, the
+  two are equal again: +0.4 % (-2.5 to +2.6) at the 10th percentile. The lead also needs a
+  long PUSCH that may skip the SRS symbols in its middle.
+- **Bundling still pays off.** SRS between the slots ends it for one starting slot in ten, and
+  bundled repetition stays ahead of Rel-15 repetition by +34 % (+22 to +41).
+
+### Limits of the SRS cost
+
+- A gNB could start two-slot grants only where they miss the SRS slot, and so avoid the
+  shortened formats. The scheduler here does not do this.
+- The 4 empty symbols of the slot without SRS are not given to other UEs, and their lower
+  interference is not counted.
+- No symbols are lost to switching between PUSCH and SRS.
+- One SRS density was run: 4 symbols every 10 slots.
 
 ## Caveats
 
@@ -297,7 +424,14 @@ python examples/tboms_system.py --schemes "$S2" --pl-error 3 $E --srs lmmse \
     --work /tmp/srs3 --out results/tboms/system_srs_lmmse
 python examples/tboms_system.py --schemes "$S2" --pl-error 3 $E --srs ls \
     --work /tmp/srs4 --out results/tboms/system_srs_ls
+# the SRS symbols taken from the PUSCH; per_slot without the long PUSCH, which it does not change
+python examples/tboms_system.py --schemes "$S" --pl-error 3 $E --srs lmmse $H --srs-cost same \
+    --work /tmp/cost1 --out results/tboms/system_srs_cost_same
+python examples/tboms_system.py --schemes "${S%;Long*}" --pl-error 3 $E --srs lmmse $H \
+    --srs-cost per_slot --work /tmp/cost2 --out results/tboms/system_srs_cost_per_slot
+python examples/srs_cost_lls.py                     # link level, about 15 min
 python examples/tboms_errors.py --out docs          # tables and figure
 python examples/tboms_errors.py --srs --out docs    # the same for the SRS set-ups
+python examples/tboms_errors.py --srs-cost --out docs    # and for the SRS cost
 python examples/tboms_errors.py --model             # UE power, receiver and SRS errors
 ```

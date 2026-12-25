@@ -71,7 +71,13 @@ For cell-edge UEs, prefer `srs_estimation="lmmse"`, a hopping SRS, or both. A
 power-limited UE that sounds the whole band in one symbol is far below the noise, and
 the raw estimate then reads noise as signal. `srs_hop_rb=4, srs_symbols=4,
 srs_repetition=1` sounds four parts of 4 RBs per occasion at full power
-(TS 38.211 6.4.1.4.3). The SRS symbols are not taken from the PUSCH resources.
+(TS 38.211 6.4.1.4.3).
+
+The SRS costs the PUSCH nothing by default. `srs_cost="same"` takes the SRS symbols from
+the PUSCH of every cell. NR has one symbol allocation for all slots of a repetition or
+TBoMS, so both slots of such a coverage-mode grant get shorter when one of them has SRS;
+`srs_cost="per_slot"` lifts that. SRS between two bundled slots ends the DM-RS bundling
+(`shorten_for_srs` in `lls/long_pusch.py`).
 
 With a `coverage_scheme` set, coverage-mode UEs skip the DM-RS channel error of
 this table: their link abstraction (`engine/coverage.py`) already contains the

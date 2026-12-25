@@ -3,6 +3,7 @@ TBoMS and the long PUSCH survive estimation errors?
 
     python examples/tboms_errors.py --out docs
     python examples/tboms_errors.py --srs        # with an estimated SRS
+    python examples/tboms_errors.py --srs-cost   # and with its symbols taken from the PUSCH
     python examples/tboms_errors.py --model      # why: UE power, receiver and SRS errors
 
 Every setting holds the same schemes on the same drops, so a gain is paired over
@@ -30,6 +31,10 @@ SRS_SETTINGS = (("ideal", "system_err3"), ("one wideband symbol, raw", "system_s
                 ("one wideband symbol, noise-aware", "system_srs_lmmse"),
                 ("4 hopping symbols, raw", "system_srs_hop_ls"),
                 ("4 hopping symbols, noise-aware", "system_srs_hop_lmmse"))
+# the last of them with its symbols taken from the PUSCH
+COST_SETTINGS = (("SRS costs nothing", "system_srs_hop_lmmse"),
+                 ("NR: both slots shortened", "system_srs_cost_same"),
+                 ("only the SRS slot shortened", "system_srs_cost_per_slot"))
 SCHEMES = ("Rep x2, pos1, bundled", "TBoMS x2, pos1", "TBoMS x2, pos1, bundled",
            "Long 28, 4 DM-RS")
 BUNDLED = "Rep x2, pos1, bundled"
@@ -121,22 +126,26 @@ def cost_table(boot):
                     fmt(interval(change(r, boot[base][n], w))) for w, _ in KPIS) + " |")
 
 
-def srs_tables(dirname):
-    """The gain with the SRS set-ups of SRS_SETTINGS, on one set of UEs."""
+def srs_tables(dirname, settings=SRS_SETTINGS):
+    """The gain with the SRS set-ups of ``settings``, on one set of UEs."""
     mask = load_system(os.path.join(dirname, "system"))[REF]["cov"]
-    data = {x: load_system(os.path.join(dirname, d)) for x, d in SRS_SETTINGS}
+    data = {x: load_system(os.path.join(dirname, d)) for x, d in settings}
+    if settings is COST_SETTINGS:              # a long PUSCH has one allocation anyway
+        same, own = (data[x] for x, _ in COST_SETTINGS[1:])
+        own.update({n: r for n, r in same.items() if n.startswith("Long")})
     data = {x: {n: r[n] for n in (REF, *SCHEMES) if n in r} for x, r in data.items() if r}
     print(f"\n## SRS set-ups, 3 dB + DM-RS errors, the same {int(mask.sum())} UEs, drops",
           {x: r[REF]["t"].shape[0] for x, r in data.items()})
     print("\n| SRS | Scheme | coverage-mode grants | edge UEs never in coverage mode | "
-          "first-tx BLER | 5th pct (kbit/s) | 10th pct | median | below 50 kbit/s | "
-          "cell (Mbit/s) |")
-    print("| --- | --- |" + " --- |" * 8)
+          "bits per grant | first-tx BLER | 5th pct (kbit/s) | 10th pct | median | "
+          "below 50 kbit/s | cell (Mbit/s) |")
+    print("| --- | --- |" + " --- |" * 9)
     for label, runs in data.items():
         for n, r in runs.items():
             x = r["t"][mask]
             print(f"| {label} | {n} | {r['tx'].sum():.0f} | "
-                  f"{100 * np.mean(~r['cov'][mask]):.0f} % | {r['coverage_bler_first']:.3f} | "
+                  f"{100 * np.mean(~r['cov'][mask]):.0f} % | "
+                  f"{r['coverage_mean_tbs']:.0f} | {r['coverage_bler_first']:.3f} | "
                   + " | ".join(f"{v:.1f}" for v in np.percentile(x, (5, 10, 50)))
                   + f" | {100 * np.mean(x < 50):.1f} % | {r['cell'].mean():.2f} |")
     boot = {x: {n: draws(r) for n, r in fixed_ues(runs, mask).items()}
@@ -283,7 +292,7 @@ def figure(boot, out):
     fig.savefig(os.path.join(out, "tboms-errors-gain.png"), dpi=150)
 
 
-def srs_figure(boot, out):
+def srs_figure(boot, path):
     """Bundled TBoMS and the long PUSCH against Rel-15 repetition per SRS set-up."""
     names = ("TBoMS x2, pos1, bundled", "Long 28, 4 DM-RS")
     rows = [(x, n) for x in boot for n in names if n in boot[x]]
@@ -291,7 +300,7 @@ def srs_figure(boot, out):
     for i, (x, _) in enumerate(rows):
         y -= 1.0 if i and rows[i - 1][0] == x else 1.7
         ys.append(y)
-    fig, ax = plt.subplots(1, 3, figsize=(13, 4.8), sharey=True)
+    fig, ax = plt.subplots(1, 3, figsize=(13, 1.3 + 0.7 * len(boot)), sharey=True)
     for a, (what, lab, ttl) in zip(ax, PANELS):
         for (x, n), y in zip(rows, ys):
             v, lo, hi = interval(change(boot[x][n], boot[x][REF], what))
@@ -308,8 +317,8 @@ def srs_figure(boot, out):
     fig.legend(handles=[plt.Line2D([], [], color=FAMILY[n[:3]][1], marker="o", ms=7, lw=2,
                                    label=n) for n in names],
                loc="lower center", ncol=2, frameon=False, fontsize=9)
-    fig.tight_layout(rect=(0, 0.06, 1, 1))
-    fig.savefig(os.path.join(out, "tboms-srs-gain.png"), dpi=150)
+    fig.tight_layout(rect=(0, 0.288 / fig.get_figheight(), 1, 1))
+    fig.savefig(path, dpi=150)
 
 
 def main():
@@ -318,9 +327,17 @@ def main():
     ap.add_argument("--out", default="docs")
     ap.add_argument("--model", action="store_true", help="only the model tables")
     ap.add_argument("--srs", action="store_true", help="only the SRS set-ups")
+    ap.add_argument("--srs-cost", action="store_true",
+                    help="only the runs with the SRS symbols taken from the PUSCH")
     a = ap.parse_args()
     if a.srs:
-        srs_figure(srs_tables(a.dir), a.out)
+        srs_figure(srs_tables(a.dir), os.path.join(a.out, "tboms-srs-gain.png"))
+        return
+    if a.srs_cost:
+        boot = srs_tables(a.dir, COST_SETTINGS)
+        gain_tables(boot)
+        cost_table(boot)
+        srs_figure(boot, os.path.join(a.out, "tboms-srs-cost.png"))
         return
     data = {}
     for label, d in SETTINGS:
