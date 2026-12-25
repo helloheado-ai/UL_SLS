@@ -1,4 +1,4 @@
-"""Link-level PUSCH simulator for long PUSCH vs PUSCH repetition.
+"""Link-level PUSCH simulator for long PUSCH vs TBoMS vs PUSCH repetition.
 
 One UE, one transmit port, ``n_rx`` gNB receive antennas, a TR 38.901 TDL
 channel that evolves over the whole transmission (sum-of-sinusoids Doppler
@@ -10,6 +10,11 @@ same PRBs for the same two slots, at the same transmit power per RE:
 * **repetition** (PUSCH repetition type A, TS 38.214 6.1.2.1): the TB is
   rate matched to one slot and sent once per slot, with the RV sequence
   {0, 2, 3, 1}; every slot carries its own DM-RS;
+* **TBoMS** (Rel-17 TB processing over multiple slots, TS 38.214 6.1.2.1
+  and TS 38.212 6.2.5): one TB rate matched over both slots with a single
+  RV: the second slot goes on reading the circular buffer where the first
+  one stopped.  Each slot keeps its own 14-symbol PUSCH format (DM-RS
+  positions, bit interleaver);
 * **long PUSCH**: one PUSCH of up to 28 symbols over the two slots, the TB
   rate matched once to all of its data REs (one RV, one circular-buffer
   read, a lower code rate), with its own DM-RS pattern.
@@ -22,9 +27,9 @@ channel is estimated by separable 2-D LMMSE: frequency Wiener filtering of
 each DM-RS symbol's LS estimates with the channel's frequency correlation,
 then time Wiener interpolation over the DM-RS symbols of the estimation
 window with Jakes correlation J0(2 pi f_D dt).  The window is one
-repetition (each slot estimated on its own, Rel-15 repetition) or the
-whole transmission (joint estimation: a long PUSCH, or repetition with
-Rel-17 DM-RS bundling).  Statistics (power-delay profile, Doppler) are
+slot (each slot estimated on its own: Rel-15 repetition, TBoMS) or the
+whole transmission (joint estimation: a long PUSCH, or repetition / TBoMS
+with Rel-17 DM-RS bundling).  Statistics (power-delay profile, Doppler) are
 known to the receiver; ``ideal_ce`` replaces the estimate with the true
 channel.
 
@@ -65,6 +70,8 @@ class PUSCHScheme:
     back; ``dmrs`` are the DM-RS symbol indices within one transmission;
     transmission i uses RV ``rv[i % len(rv)]``.  ``joint_ce``: estimate the
     channel jointly over all transmissions (long PUSCH; DM-RS bundling).
+    ``tboms``: the ``n_occasions`` slots form one TBoMS: they share the RV
+    ``rv[0]`` and slot i continues the circular-buffer read of slot i - 1.
     """
 
     name: str
@@ -73,6 +80,7 @@ class PUSCHScheme:
     dmrs: tuple
     rv: tuple = (0, 2, 3, 1)
     joint_ce: bool = False
+    tboms: bool = False
 
     @property
     def total_symbols(self) -> int:
@@ -100,7 +108,8 @@ def standard_schemes() -> list:
     2 (additional position pos0) or 2 and 11 (pos1).  The 28-symbol long
     PUSCH patterns: 4 DM-RS at the positions repetition pos1 uses (isolates
     coding and joint estimation from overhead), and 3, 2 or 1 DM-RS spread
-    evenly.
+    evenly.  TBoMS uses the one-slot DM-RS positions in both slots, with and
+    without DM-RS bundling.
     """
     return [
         PUSCHScheme("1 slot, pos1", 14, 1, (2, 11)),
@@ -113,6 +122,12 @@ def standard_schemes() -> list:
         PUSCHScheme("Long 28, 3 DM-RS", 28, 1, (4, 13, 23), joint_ce=True),
         PUSCHScheme("Long 28, 2 DM-RS", 28, 1, (6, 20), joint_ce=True),
         PUSCHScheme("Long 28, 1 DM-RS", 28, 1, (13,), joint_ce=True),
+        PUSCHScheme("TBoMS x2, pos1", 14, 2, (2, 11), tboms=True),
+        PUSCHScheme("TBoMS x2, pos0", 14, 2, (2,), tboms=True),
+        PUSCHScheme("TBoMS x2, pos1, bundled", 14, 2, (2, 11), joint_ce=True,
+                    tboms=True),
+        PUSCHScheme("TBoMS x2, pos0, bundled", 14, 2, (2,), joint_ce=True,
+                    tboms=True),
     ]
 
 
@@ -325,9 +340,12 @@ def scheme_code(cfg: LinkConfig, scheme: PUSCHScheme):
     """(CodeParams, E per transmission, rate-matching index arrays)."""
     n_data = scheme.n_symbols - len(scheme.dmrs)
     e = n_data * cfg.n_sc * QM
-    cp = code_params(cfg.tbs, cfg.tbs / e)
+    cp = code_params(cfg.tbs, cfg.tbs / (e * scheme.n_occasions if scheme.tboms else e))
     if cp.c != 1:
         raise NotImplementedError("one code block per TB only")
+    if scheme.tboms:
+        return cp, e, [rate_match_indices(cp, e, scheme.rv[0], QM, n_prev=o * e)
+                       for o in range(scheme.n_occasions)]
     idx = [rate_match_indices(cp, e, scheme.rv[o % len(scheme.rv)], QM)
            for o in range(scheme.n_occasions)]
     return cp, e, idx

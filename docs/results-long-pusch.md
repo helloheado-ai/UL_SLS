@@ -5,6 +5,10 @@ one long PUSCH that spans two slots (28 symbols, one TB rate matched over
 all of them at a low code rate) cover better than PUSCH repetition type A
 over the same two slots?
 
+Update 2026-12-24: [`results-tboms.md`](results-tboms.md) adds Rel-17 TBoMS to
+this comparison and repeats the system-level runs with 24 drops. Use its
+percentiles instead of the 8-drop ones below.
+
 ## Bottom line
 
 - Both two-slot schemes beat a one-slot PUSCH by 2.8-4.6 dB of MCL. Next to

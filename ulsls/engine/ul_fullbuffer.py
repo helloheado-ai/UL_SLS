@@ -56,6 +56,7 @@ from ..phy.precoding import (gram, select_noncodebook, select_precoder, sinr_fro
 from .coverage import MCS_TABLE as cov_mcs_table, CoverageLink
 from .drop import DMRS_KEY, generate_ul_drop, side_rng
 from .geometry import equal_share_rbs, pc_pathloss_db, ul_geometry
+from .ray_cache import RayCache
 
 
 def default_rbg_size(n_rb: int) -> int:
@@ -134,6 +135,10 @@ class ULFullBufferConfig:
     dmrs_cov_loading: float = 0.01
     iot_forget: float = 0.1          # EWMA weight of the cell's interference covariance
     link_batch: int = 128
+    # keep every ray's static terms in memory and only advance the Doppler
+    # phases (engine/ray_cache.py): the same channel, several times faster when
+    # channel_update_slots is small, at ~70 MB per drop for 1 x 4 ports
+    cache_rays: bool = False
     # coverage mode (ulsls.engine.coverage): a UE whose predicted SINR on
     # its grant is below coverage_sinr_db sends with this link-level scheme
     # (e.g. 'Rep x2, pos1', 'Long 28, 2 DM-RS', '1 slot, pos1'); None: off.
@@ -258,13 +263,19 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
     n_s, n_u = bs.n_ports, ue_ant.n_ports
     max_rank = min(fb.max_rank, n_u, n_s)
 
+    link_sets = [np.arange(a, min(a + fb.link_batch, len(pos)))
+                 for a in range(0, len(pos), fb.link_batch)]
+    ray_caches = ([RayCache(subset_clusters(cl_all, pos[fl]), bearing[fl], bs, ue_ant,
+                            f_hz, vel[fl], lam, d3d[fl]) for fl in link_sets]
+                  if fb.cache_rays else None)
+
     def channels(t):
         """UL channels (U, 1+K, F, n_s, n_u) at time t."""
         h = np.empty((len(pos), n_f, n_u, n_s), np.complex64)
-        for a in range(0, len(pos), fb.link_batch):
-            fl = np.arange(a, min(a + fb.link_batch, len(pos)))
-            h[fl] = channel_batch(subset_clusters(cl_all, pos[fl]), bearing[fl], bs,
-                                  ue_ant, f_hz, t, vel[fl], lam, d3d[fl])
+        for i, fl in enumerate(link_sets):
+            h[fl] = (ray_caches[i].at(t) if ray_caches else
+                     channel_batch(subset_clusters(cl_all, pos[fl]), bearing[fl], bs,
+                                   ue_ant, f_hz, t, vel[fl], lam, d3d[fl]))
         h *= amp.reshape(-1)[:, None, None, None]
         return np.swapaxes(h, -1, -2).reshape(n_ue, k + 1, n_f, n_s, n_u)
 
@@ -281,10 +292,15 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
     at_min = np.zeros(n_ue, bool)
     tpc_log = []
 
+    psd_memo = {}
+
     def psd_mw(u, m_rb):
         """(P_PUSCH [dBm], power per RE [mW]) of UE u on m_rb RBs."""
-        p = float(pusch_power_dbm(pc, p_cmax, m_rb, mu, pl[u], f_cl[u]))
-        return p, 10 ** (p / 10) / (12 * m_rb)
+        key = (u, m_rb, f_cl[u])
+        if key not in psd_memo:
+            p = float(pusch_power_dbm(pc, p_cmax, m_rb, mu, pl[u], f_cl[u]))
+            psd_memo[key] = p, 10 ** (p / 10) / (12 * m_rb)
+        return psd_memo[key]
 
     def tpc(u, m_rb):
         """The TPC command of a new grant of m_rb RBs: steer the predicted

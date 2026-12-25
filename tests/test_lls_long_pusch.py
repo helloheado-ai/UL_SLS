@@ -107,6 +107,28 @@ def test_scheme_resources():
     assert by["Long 28, 2 DM-RS"].dmrs_overhead == pytest.approx(2 / 28)
 
 
+def test_tboms_continues_the_circular_buffer():
+    cfg = LinkConfig()
+    by = {s.name: s for s in standard_schemes()}
+    cp, e, idx = scheme_code(cfg, by["TBoMS x2, pos1"])
+    _, e_long, idx_long = scheme_code(cfg, by["Long 28, 4 DM-RS"])
+    # the same coded bits as one RV-0 codeword over both slots (the long
+    # PUSCH with the same DM-RS count); only the per-slot interleaver differs
+    assert 2 * e == e_long
+    assert np.array_equal(np.sort(np.concatenate(idx)), np.sort(idx_long[0]))
+    # TS 38.212 6.2.5: slot 2 starts at (k0 + H + tau) mod N_cb, tau the
+    # filler bits skipped in slot 1
+    first = [L.rate_match_indices(cp, e, 0, 1, n_prev=n)[0] for n in (0, e)]
+    assert first == [0, e + cp.n_filler]
+    # and wraps around the end of the buffer
+    n_valid = cp.n - cp.n_filler
+    assert L.rate_match_indices(cp, 10, 0, 1, n_prev=n_valid + 3)[0] == 3
+    # with RV 2 the later slot follows on from k0 of RV 2
+    a = L.rate_match_indices(cp, 2 * e, 2, 1)
+    b = L.rate_match_indices(cp, e, 2, 1, n_prev=e)
+    assert np.array_equal(a[e:], b)
+
+
 def test_joint_estimation_beats_per_slot_at_low_speed():
     cfg = LinkConfig(speed_kmh=3.0)
     _, ch = channel_batch(cfg, 28, np.random.default_rng(0), 1)
@@ -166,6 +188,13 @@ def test_coverage_link_mcs_and_tbs():
     # TBS: repetition from one slot, long PUSCH from all 26 data symbols
     assert rep.tbs(11, 10) == one.tbs(11, 10) == 1064      # table 3 MCS 11 = R 379/1024
     assert lng.tbs(11, 10) > 2 * rep.tbs(11, 10)
+    # TBoMS: N_info scales with N = 2 slots
+    tbo = CoverageLink("TBoMS x2, pos1", 4, 30e3, 3.5e9)
+    l4 = CoverageLink("Long 28, 4 DM-RS", 4, 30e3, 3.5e9)
+    assert tbo.n_slots == 2 and tbo.tbs(11, 10) == l4.tbs(11, 10)
+    # one RV per TBoMS, the next one in a retransmission
+    assert [tbo.rv(n, o) for n in (0, 1) for o in (0, 1)] == [0, 0, 2, 2]
+    assert [rep.rv(n, o) for n in (0, 1) for o in (0, 1)] == [0, 2, 3, 1]
     # better SINR, higher MCS; two slots carry a higher MCS than one
     m = [rep.select_mcs(10 ** (s / 10), 10, 3.0) for s in (-6, -3, 0)]
     assert m[0] <= m[1] <= m[2] and m[2] > 0
@@ -180,6 +209,51 @@ def test_coverage_link_mcs_and_tbs():
     assert rep.finish(tb) < p1
 
 
+def test_tboms_abstraction_matches_long_pusch():
+    """At one SINR and the same DM-RS a bundled TBoMS and a long PUSCH put
+    the same information in the same buffer, first transmission and HARQ."""
+    from ulsls.engine.coverage import CoverageLink
+    a = CoverageLink("TBoMS x2, pos1, bundled", 4, 30e3, 3.5e9)
+    b = CoverageLink("Long 28, 4 DM-RS", 4, 30e3, 3.5e9)
+    ta, tb = a.new_tb(8, 6), b.new_tb(8, 6)
+    assert ta["bits"] == tb["bits"]
+    for _ in range(2):
+        for link, x in ((a, ta), (b, tb)):
+            for _ in range(2):
+                link.add_part(x, np.array([10 ** (-9 / 10)]), np.ones(1), 3.0)
+        assert a.finish(ta) == pytest.approx(b.finish(tb), abs=0.02)
+
+
+@pytest.mark.parametrize("ue_ports,tilt", [(1, 0.0), (2, 6.0)])
+def test_ray_cache_equals_channel_batch(ue_ports, tilt):
+    from nrdlsim.config import CarrierConfig
+    from nrsls.config.scenario import BSAntennaConfig, UEAntenna
+    from nrsls.propagation.fast_fading import channel_batch as sls_channel, subset_clusters
+
+    from ulsls import get_ul_preset
+    from ulsls.engine.drop import generate_ul_drop
+    from ulsls.engine.ray_cache import RayCache
+
+    bs = BSAntennaConfig(M=4, N=2, P=2, Mp=2, Np=2, mechanical_downtilt_deg=tilt)
+    ue = UEAntenna(M=1, N=1, P=ue_ports)
+    cfg = get_ul_preset("uma", n_rings=0, ue_per_cell=5, bs_antenna=bs, ue_antenna=ue,
+                        carrier=CarrierConfig(mu=1, n_size_grid=24))
+    d = generate_ul_drop(cfg, np.random.default_rng(3), keep_clusters=True)
+    n = d.n_ue
+    cl = subset_clusters(d.dl.clusters[0], np.arange(n))
+    assert (cl.k_r > 0).any() and (cl.k_r == 0).any()          # LOS and NLOS links
+    rng = np.random.default_rng(4)
+    bearing = np.repeat(d.dl.layout.cell_bearing_deg[:1], n)
+    vel = rng.normal(size=(n, 3)) * 10
+    f = np.linspace(-4e6, 4e6, 5)
+    args = (bearing, bs, ue, f)
+    rest = (vel, 0.0857, d.dl.d3d_m[0])
+    cache = RayCache(cl, *args, *rest)
+    for t in (0.0, 0.0123):
+        h = sls_channel(cl, *args, t, *rest)
+        assert np.allclose(cache.at(t), h, atol=2e-3 * np.abs(h).max())
+
+
 def test_engine_coverage_mode_runs():
     from nrdlsim.config import CarrierConfig
     from nrsls.config.scenario import BSAntennaConfig, UEAntenna
@@ -191,7 +265,7 @@ def test_engine_coverage_mode_runs():
                         bs_antenna=BSAntennaConfig(M=4, N=1, P=2, Mp=1, Np=1),
                         ue_antenna=UEAntenna(), carrier=CarrierConfig(mu=1, n_size_grid=24))
     out = {}
-    for name in ("Rep x2, pos1", "Long 28, 2 DM-RS"):
+    for name in ("Rep x2, pos1", "Long 28, 2 DM-RS", "TBoMS x2, pos0"):
         fb = ULFullBufferConfig(n_slots=24, warmup_slots=4, channel_update_slots=1,
                                 srs_period_slots=4, coverage_scheme=name,
                                 coverage_sinr_db=60.0, max_rank=1)
@@ -200,5 +274,6 @@ def test_engine_coverage_mode_runs():
         assert r.ue_throughput_bps.sum() > 0
         assert r.coverage_mean_tbs > 0
         out[name] = r
-    # the same drop: the long PUSCH's TBS counts all 26 data symbols
-    assert out["Long 28, 2 DM-RS"].coverage_mean_tbs > out["Rep x2, pos1"].coverage_mean_tbs
+    # the same drop: the TBS counts all 26 data symbols of a long PUSCH / TBoMS
+    for name in ("Long 28, 2 DM-RS", "TBoMS x2, pos0"):
+        assert out[name].coverage_mean_tbs > out["Rep x2, pos1"].coverage_mean_tbs

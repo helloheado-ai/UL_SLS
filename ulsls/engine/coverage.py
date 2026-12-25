@@ -1,6 +1,6 @@
 """Coverage-mode PUSCH in the slot loop: one slot, PUSCH repetition over
-two slots, or a 28-symbol long PUSCH, with the MIB link-to-system
-abstraction of :mod:`ulsls.lls.l2s`.
+two slots, a Rel-17 TB over multiple slots (TBoMS) or a 28-symbol long
+PUSCH, with the MIB link-to-system abstraction of :mod:`ulsls.lls.l2s`.
 
 A UE in coverage mode sends one transport block per grant with one of the
 link-level schemes of :func:`ulsls.lls.long_pusch.standard_schemes`
@@ -25,13 +25,14 @@ The symbols' bits are mapped to the LDPC circular buffer with the TS 38.212
 rate matching of the scheme's RVs, the mutual information per payload bit
 is accumulated, and the TB is decoded (one Bernoulli draw) after the
 transmission's last slot.  A HARQ retransmission sends the whole scheme
-again with the next RVs of {0, 2, 3, 1}, and adds to the same buffer.
+again with the next RVs of {0, 2, 3, 1}, and adds to the same buffer (a
+long PUSCH or a TBoMS uses one RV per transmission, repetition one per slot).
 
 Link adaptation picks the QPSK MCS (table 3, MCS 0-14) with the largest TBS
 whose predicted BLER, at the SRS-predicted SINR minus the UE's OLLA offset,
 is within the target.  The TBS follows TS 38.214 for the scheme's data REs:
-one slot for one-slot PUSCH and repetition, all 28 symbols for the long
-PUSCH (as for TB processing over multiple slots).
+one slot for one-slot PUSCH and repetition, N = 2 slots for TBoMS (N_info
+scales with N, clause 6.1.4.2), all 28 symbols for the long PUSCH.
 """
 
 from __future__ import annotations
@@ -82,6 +83,8 @@ class CoverageLink:
         self.ce_weight = ce_weight
         ds = self.sc.data_symbols()                    # (occ, n) absolute
         self.n_data_occ = ds.shape[1]
+        # slots (occasions) whose data REs set the TBS and share one RV
+        self.n_tb_occ = self.sc.n_occasions if self.sc.tboms else 1
         # per slot: (absolute symbol, occasion, index within the occasion)
         self.slot_syms = [[(int(l), o, i) for o in range(ds.shape[0])
                            for i, l in enumerate(ds[o]) if l // 14 == j]
@@ -92,7 +95,8 @@ class CoverageLink:
 
     def tbs(self, mcs: int, m_rb: int) -> int:
         info = mcs_tables.get_mcs(mcs, MCS_TABLE)
-        return tbs_mod.compute_tbs(12 * self.n_data_occ, m_rb, info.modulation_order,
+        return tbs_mod.compute_tbs(12 * self.n_data_occ * self.n_tb_occ, m_rb,
+                                   info.modulation_order,
                                    info.target_code_rate, 1)
 
     def e_occ(self, m_rb: int) -> int:
@@ -103,18 +107,20 @@ class CoverageLink:
     def code(self, tbs: int, m_rb: int):
         """(CodeParams, C, E per CB per occasion)."""
         e = self.e_occ(m_rb)
-        cp = L.code_params(tbs, tbs / e)
+        cp = L.code_params(tbs, tbs / (e * self.n_tb_occ))
         e_cb = 2 * (e // (2 * cp.c))
         return cp, cp.c, e_cb
 
     @lru_cache(maxsize=8192)
-    def indices(self, tbs: int, m_rb: int, rv: int):
+    def indices(self, tbs: int, m_rb: int, rv: int, n_prev: int = 0):
         cp, c, e_cb = self.code(tbs, m_rb)
-        return L.rate_match_indices(cp, e_cb, rv, 2)
+        return L.rate_match_indices(cp, e_cb, rv, 2, n_prev)
 
     def rv(self, n_tx: int, occ: int) -> int:
         if self.sc.rv == (0,):
             return 0
+        if self.sc.tboms:
+            return RV_SEQ[n_tx % 4]
         return RV_SEQ[(n_tx * self.sc.n_occasions + occ) % 4]
 
     # --- channel estimation -------------------------------------------------
@@ -173,7 +179,8 @@ class CoverageLink:
                     snr[i] = s
             per_bit = np.repeat(snr, bits_sym)
             # code block 0 is representative: CB c holds bits [c E_cb, ...)
-            idx = self.indices(tbs, m_rb, self.rv(tb["cov_ntx"], o))
+            idx = self.indices(tbs, m_rb, self.rv(tb["cov_ntx"], o),
+                               o * e_cb if self.sc.tboms else 0)
             np.add.at(tb["acc"], idx, per_bit[:e_cb])
         tb["sym"] = []
         tb["part"] = 0
