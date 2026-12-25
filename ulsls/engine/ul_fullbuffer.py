@@ -105,6 +105,13 @@ class ULFullBufferConfig:
     # other RBs keep their last estimate
     srs_hop_rb: Optional[int] = None
     srs_repetition: Optional[int] = None
+    # what the SRS costs the PUSCH.  None: nothing.  'same': the last srs_symbols
+    # symbols of an SRS slot carry no PUSCH in any cell (the SRS of the UEs of a
+    # cell fill the band), and a repetition or TBoMS that touches an SRS slot uses
+    # the shorter allocation in both its slots, as NR has one symbol allocation for
+    # all slots.  'per_slot': every slot loses only its own SRS symbols
+    # (lls/long_pusch.py, shorten_for_srs)
+    srs_cost: Optional[str] = None
     mcs_table: int = 1               # 1: 64QAM, 2: 256QAM (TS 38.214 5.1.3.1)
     target_bler: float = 0.1
     olla_step_db: float = 0.5
@@ -223,6 +230,10 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         raise ValueError("srs_hop_rb needs srs_bw_rb None and a multiple of rb_step")
     if not fb.srs_hop_rb and srs_rep != fb.srs_symbols:
         raise ValueError("srs_repetition below srs_symbols needs srs_hop_rb")
+    if fb.srs_cost not in (None, "same", "per_slot"):
+        raise ValueError("srs_cost must be None, 'same' or 'per_slot'")
+    if fb.srs_cost and fb.srs_symbols > 4:
+        raise ValueError("srs_cost supports up to 4 SRS symbols")
     if fb.dmrs_estimation not in ("ideal", "lmmse"):
         raise ValueError("dmrs_estimation must be 'ideal' or 'lmmse'")
     if fb.dmrs_covariance not in ("ideal", "sample"):
@@ -381,6 +392,7 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
 
     # --- link adaptation ---
     n_re = tbs_mod.re_per_rb(14, fb.dmrs_re_per_rb, 0)
+    n_lost = fb.srs_symbols if fb.srs_cost else 0                  # in an SRS slot
     la = LinkAdaptation(n_ue, fb.mcs_table, fb.target_bler, n_re, fb.olla_step_db,
                         fast_gain=fb.olla_fast_gain, fast_samples=fb.olla_fast_samples)
     la_mu = LinkAdaptation(n_ue, fb.mcs_table, fb.target_bler, n_re, fb.olla_step_db,
@@ -392,7 +404,7 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         if n_u != 1 or fb.mu_mimo:
             raise ValueError("coverage mode needs 1-port UEs and SU-MIMO")
         cov = CoverageLink(fb.coverage_scheme, n_s, scs, base.carrier_freq_hz,
-                           fb.target_bler)
+                           fb.target_bler, srs_per_slot=fb.srs_cost == "per_slot")
         la_cov = LinkAdaptation(n_ue, fb.mcs_table, fb.target_bler, n_re,
                                 fb.olla_step_db, fast_gain=fb.olla_fast_gain,
                                 fast_samples=fb.olla_fast_samples)
@@ -418,6 +430,11 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
         if slot % fb.channel_update_slots == 0:
             h = channels(slot * t_slot)
         meas = slot >= fb.warmup_slots
+        # data REs per RB of this slot, and the SRS symbols in each slot of a
+        # coverage-mode transmission that starts here
+        n_re_slot = n_re - (12 * n_lost if slot % fb.srs_period_slots == 0 else 0)
+        lost = tuple(n_lost if (slot + j) % fb.srs_period_slots == 0 else 0
+                     for j in range(cov.n_slots)) if cov else ()
         if ftp:
             while n_arrived < arr_t.size and arr_t[n_arrived] < slot * t_slot:
                 u = arr_u[n_arrived]
@@ -525,6 +542,8 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
             if tb["due"] <= slot and free[tb["cell"], tb["rbgs"]].all() and not busy[tb["ue"]]:
                 free[tb["cell"], tb["rbgs"]] = False
                 busy[tb["ue"]] = True
+                if tb.get("cov"):
+                    tb["lost"] = lost
                 txs.append(tb)
             else:
                 still.append(tb)
@@ -536,7 +555,7 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                 continue
             need = ({u: float(unsched[u]) for u in cand} if ftp else None)
             alloc = _pf_allocate(cand, free[c], report, pf_avg, rb_per_rbg, psd_mw,
-                                 fb.max_ues_per_slot, need, n_re, se_cap if ftp else 0.0)
+                                 fb.max_ues_per_slot, need, n_re_slot, se_cap if ftp else 0.0)
             groups = [[(u, rbgs, None)] for u, rbgs in alloc.items()]
             if fb.mu_mimo:
                 for u in alloc:
@@ -566,8 +585,8 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                     if (cov is not None and sinr_db_mu is None
                             and pred_db < fb.coverage_sinr_db):
                         mcs = cov.select_mcs(10 ** ((pred_db - la_cov.offset[u]) / 10),
-                                             m_rb, speed_kmh[u])
-                        tb = cov.new_tb(mcs, m_rb)
+                                             m_rb, speed_kmh[u], lost)
+                        tb = cov.new_tb(mcs, m_rb, lost)
                         tb.update(ue=u, cell=c, rbgs=np.asarray(rbgs), rank=1, w=w,
                                   w_per_f=False, info=mcs_tables.get_mcs(mcs, cov_mcs_table),
                                   ntx=0, due=slot, psd=psd, p_dbm=p_dbm, loop=la_cov)
@@ -577,8 +596,8 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                             cov_rbs.append(m_rb)
                     else:
                         tb = make_tb(l_a, u, c, rank, w, False, sinr_db, np.asarray(rbgs),
-                                     rb_per_rbg, n_re, fb.mcs_table, slot,
-                                     psd=psd, p_dbm=p_dbm, loop=l_a)
+                                     rb_per_rbg, n_re_slot, fb.mcs_table, slot,
+                                     psd=psd, p_dbm=p_dbm, loop=l_a, tbs_re=n_re_slot)
                     busy[u] = True
                     if ftp:
                         tb["payload"] = int(min(tb["bits"], unsched[u]))
@@ -654,7 +673,10 @@ def run_ul_full_buffer_drop(cfg: ULScenarioConfig, fb: ULFullBufferConfig,
                     cov_lost += (not ok) and tb["ntx"] >= fb.harq_max_tx
             else:
                 first = tb["ntx"] == 0
-                ok = decode_tb(tb, None, fm, rbg_f, nrb_f, rng, sinr=sinr_rx)
+                # a retransmission on fewer (more) REs than the TB was sized for
+                # repeats only a part of its bits (some of them twice)
+                ok = decode_tb(tb, None, fm, rbg_f, nrb_f, rng,
+                               sinr=sinr_rx * (n_re_slot / tb["tbs_re"]))
             if first and not tb.get("cov"):
                 # gNB PUSCH SINR measurement (DM-RS): the sum over layers of
                 # the post-IRC SINR, averaged over the band, which tracks the
