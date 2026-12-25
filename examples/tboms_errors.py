@@ -2,6 +2,7 @@
 TBoMS and the long PUSCH survive estimation errors?
 
     python examples/tboms_errors.py --out docs
+    python examples/tboms_errors.py --srs        # with an estimated SRS
     python examples/tboms_errors.py --model      # why: UE power, receiver and SRS errors
 
 Every setting holds the same schemes on the same drops, so a gain is paired over
@@ -24,6 +25,11 @@ from tboms_plot import FAMILY, MUTED, REF, TEXT, legend, load_system, stat, styl
 
 SETTINGS = (("no errors", "system"), ("3 dB + DM-RS", "system_err3"),
             ("6 dB + DM-RS", "system_err6"))
+# with the 3 dB setting: how the gNB sees the UEs
+SRS_SETTINGS = (("ideal", "system_err3"), ("one wideband symbol, raw", "system_srs_ls"),
+                ("one wideband symbol, noise-aware", "system_srs_lmmse"),
+                ("4 hopping symbols, raw", "system_srs_hop_ls"),
+                ("4 hopping symbols, noise-aware", "system_srs_hop_lmmse"))
 SCHEMES = ("Rep x2, pos1, bundled", "TBoMS x2, pos1", "TBoMS x2, pos1, bundled",
            "Long 28, 4 DM-RS")
 BUNDLED = "Rep x2, pos1, bundled"
@@ -34,6 +40,10 @@ KPIS = (("5", "5th pct (%)"), ("10", "10th pct (%)"), ("50", "median (%)"),
         ("<50", "below 50 kbit/s (points)"), ("cell", "cell throughput (%)"))
 
 
+PANELS = (("5", "change against Rel-15 repetition (%)", "5th-percentile throughput"),
+          ("10", "change against Rel-15 repetition (%)", "10th-percentile throughput"),
+          ("<50", "change against Rel-15 repetition (points)",
+           "Share of UEs below 50 kbit/s"))
 N_BOOT = 4000
 
 
@@ -57,7 +67,10 @@ def draws(r):
 
 def change(a, b, what):
     """Change of a KPI from draws b to draws a: %, or points for shares."""
-    return a[what] - b[what] if what.startswith("<") else 100 * (a[what] / b[what] - 1)
+    if what.startswith("<"):
+        return a[what] - b[what]
+    with np.errstate(divide="ignore", invalid="ignore"):       # a percentile can be 0
+        return 100 * (a[what] / b[what] - 1)
 
 
 def interval(x):
@@ -65,6 +78,8 @@ def interval(x):
 
 
 def fmt(v, digits=1):
+    if not np.all(np.isfinite(v)):
+        return "undefined"
     return "{0:+.{3}f} ({1:+.{3}f} to {2:+.{3}f})".format(*v, digits)
 
 
@@ -106,27 +121,34 @@ def cost_table(boot):
                     fmt(interval(change(r, boot[base][n], w))) for w, _ in KPIS) + " |")
 
 
-def probe_table(dirname, base="no errors", err="3 dB + DM-RS"):
-    """The least-squares SRS probe against the error runs without it, on the
-    probe's drops and on one set of UEs."""
-    probe = load_system(os.path.join(dirname, "system_srs_probe"))
-    if not probe:
-        return
-    sets = {x: load_system(os.path.join(dirname, d)) for x, d in SETTINGS if x in (base, err)}
-    nd = next(iter(probe.values()))["t"].shape[0]
-    mask = sets[base][REF]["cov"][:nd]
-    print(f"\n## Least-squares SRS on top, {nd} drops, the same {int(mask.sum())} UEs\n")
-    print("| SRS | Scheme | coverage-mode grants | first-tx BLER | 5th pct (kbit/s) | 10th pct | "
-          "median | below 50 kbit/s | cell (Mbit/s) |")
-    print("| --- | --- |" + " --- |" * 7)
-    for label, runs in (("ideal", sets[err]), ("least squares", probe)):
-        for n in probe:
-            r = runs[n]
-            w = r["tx"][:nd]
-            x = r["t"][:nd][mask]
-            print(f"| {label} | {n} | {w.sum():.0f} | {np.dot(w, r['bler'][:nd]) / w.sum():.3f} | "
+def srs_tables(dirname):
+    """The gain with the SRS set-ups of SRS_SETTINGS, on one set of UEs."""
+    mask = load_system(os.path.join(dirname, "system"))[REF]["cov"]
+    data = {x: load_system(os.path.join(dirname, d)) for x, d in SRS_SETTINGS}
+    data = {x: {n: r[n] for n in (REF, *SCHEMES) if n in r} for x, r in data.items() if r}
+    print(f"\n## SRS set-ups, 3 dB + DM-RS errors, the same {int(mask.sum())} UEs, drops",
+          {x: r[REF]["t"].shape[0] for x, r in data.items()})
+    print("\n| SRS | Scheme | coverage-mode grants | edge UEs never in coverage mode | "
+          "first-tx BLER | 5th pct (kbit/s) | 10th pct | median | below 50 kbit/s | "
+          "cell (Mbit/s) |")
+    print("| --- | --- |" + " --- |" * 8)
+    for label, runs in data.items():
+        for n, r in runs.items():
+            x = r["t"][mask]
+            print(f"| {label} | {n} | {r['tx'].sum():.0f} | "
+                  f"{100 * np.mean(~r['cov'][mask]):.0f} % | {r['coverage_bler_first']:.3f} | "
                   + " | ".join(f"{v:.1f}" for v in np.percentile(x, (5, 10, 50)))
-                  + f" | {100 * np.mean(x < 50):.1f} % | {r['cell'][:nd].mean():.2f} |")
+                  + f" | {100 * np.mean(x < 50):.1f} % | {r['cell'].mean():.2f} |")
+    boot = {x: {n: draws(r) for n, r in fixed_ues(runs, mask).items()}
+            for x, runs in data.items()}
+    print("\n| SRS | Comparison | " + " | ".join(t for _, t in KPIS) + " |")
+    print("| --- | --- |" + " --- |" * len(KPIS))
+    for x, b in boot.items():
+        for n, m in CONTRASTS:
+            if n in b and m in b:
+                print(f"| {x} | {n} vs {m} | " + " | ".join(
+                    fmt(interval(change(b[n], b[m], w))) for w, _ in KPIS) + " |")
+    return boot
 
 
 # --- why: where the errors can reach a coverage-mode UE ----------------------------
@@ -191,31 +213,44 @@ def receiver_table(n=4000, n_rx=4, n_rb=4):
             + [10 * np.log10(np.mean(ideal) / np.mean(v)) for v in (ce, cov)]) + " |")
 
 
-def srs_table(n=100000, n_rx=4, n_rb=4, srs_rb=51, comb=4, rb_step=2):
-    """SINR on one RBG that the gNB reads from one least-squares SRS of a UE at
-    P_CMAX, as in the slot loop: noise bias removed, clipped at zero."""
+def srs_table(n=100000, n_rx=4, n_rb=4, bwp_rb=51, comb=4, rb_step=2):
+    """SINR on one RBG that the gNB reads from the SRS of a UE at P_CMAX, as in
+    the slot loop.  Raw: noise bias removed, clipped at zero.  Noise-aware
+    (engine/srs.py): with the level the gNB has after many occasions."""
     rng = np.random.default_rng(0)
+    points = 4 // rb_step
 
     def cn(shape):
         return (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)) / np.sqrt(2)
 
-    # error variance per channel point, PUSCH power per RE on n_rb RBs = 1
-    var = 1 / (12 * n_rb / (srs_rb * 12 / comb) * 12 / comb * rb_step)
-    print(f"\nLeast-squares SRS over {srs_rb} RBs, grant of {n_rb} RBs\n")
-    print("| true SINR (dB) | median estimate (dB) | above -3 dB |\n| --- | --- | --- |")
+    setups = [(x, rb, aware) for aware in (False, True)
+              for x, rb in (("wideband", bwp_rb), ("4-RB hops", 4))]
+    print(f"\nEstimated SINR of one RBG, grant of {n_rb} RBs: median (share above -3 dB)\n")
+    print("| true SINR (dB) | " + " | ".join(
+        f"{x}, {'noise-aware' if aware else 'raw'}" for x, _, aware in setups) + " |")
+    print("| --- |" + " --- |" * len(setups))
     for s_db in (-14, -10, -6, -3):
-        g = np.sqrt(10 ** (s_db / 10) / n_rx) * np.repeat(cn((n, 1, n_rx)), 4 // rb_step, 1)
-        p = np.sum(np.abs(g + np.sqrt(var) * cn(g.shape)) ** 2, axis=-1) - n_rx * var
-        eff = 2 ** np.log2(1 + np.maximum(p, 0)).mean(axis=-1) - 1
-        print(f"| {s_db} | {10 * np.log10(np.median(eff)):.1f} | "
-              f"{100 * np.mean(eff > 10 ** -0.3):.0f} % |")
+        q = 10 ** (s_db / 10) / n_rx
+        g = np.sqrt(q) * np.repeat(cn((n, 1, n_rx)), points, 1)
+        cells = []
+        for _, srs_rb, aware in setups:
+            # noise per channel point; PUSCH power per RE on n_rb RBs = 1
+            var = 1 / (12 * n_rb / (srs_rb * 12 / comb) * 12 / comb * rb_step)
+            e2 = np.sum(np.abs(g + np.sqrt(var) * cn(g.shape)) ** 2, axis=-1)
+            if aware:
+                size = n_rx * (srs_rb // rb_step)            # samples per occasion
+                lvl = max(q, var / np.sqrt(19 * size))     # 19 occasions at forget 0.1
+                w = lvl / (lvl + var)
+                p = w ** 2 * e2 + n_rx * w * var
+            else:
+                p = np.maximum(e2 - n_rx * var, 0)
+            eff = 2 ** np.log2(1 + p).mean(axis=-1) - 1
+            cells.append(f"{10 * np.log10(np.median(eff)):.1f} "
+                         f"({100 * np.mean(eff > 10 ** -0.3):.0f} %)")
+        print(f"| {s_db} | " + " | ".join(cells) + " |")
 
 
 def figure(boot, out):
-    panels = (("5", "change against Rel-15 repetition (%)", "5th-percentile throughput"),
-              ("10", "change against Rel-15 repetition (%)", "10th-percentile throughput"),
-              ("<50", "change against Rel-15 repetition (points)",
-               "Share of UEs below 50 kbit/s"))
     marks = ("o", "s", "^")
     step = len(boot) + 1.6
     fig, ax = plt.subplots(1, 3, figsize=(13, 5.4), sharey=True)
@@ -228,12 +263,12 @@ def figure(boot, out):
             y = top - j
             ticks.append(y)
             labels.append(label)
-            for a, (what, _, _) in zip(ax, panels):
+            for a, (what, _, _) in zip(ax, PANELS):
                 v, lo, hi = interval(change(runs[n], runs[REF], what))
                 col = FAMILY[n[:3]][1]
                 a.plot([lo, hi], [y, y], color=col, lw=2, solid_capstyle="butt", zorder=2)
                 a.plot(v, y, marks[j], color=col, ms=8, mec="white", mew=1, zorder=3)
-    for a, (_, lab, ttl) in zip(ax, panels):
+    for a, (_, lab, ttl) in zip(ax, PANELS):
         a.axvline(0, color=MUTED, lw=1.2, zorder=1)
         a.set_ylim(-(len(SCHEMES) * step) + 1.0, 1.4)
         a.set_xlabel(lab, color=TEXT, fontsize=9)
@@ -248,12 +283,45 @@ def figure(boot, out):
     fig.savefig(os.path.join(out, "tboms-errors-gain.png"), dpi=150)
 
 
+def srs_figure(boot, out):
+    """Bundled TBoMS and the long PUSCH against Rel-15 repetition per SRS set-up."""
+    names = ("TBoMS x2, pos1, bundled", "Long 28, 4 DM-RS")
+    rows = [(x, n) for x in boot for n in names if n in boot[x]]
+    y, ys = 0.0, []
+    for i, (x, _) in enumerate(rows):
+        y -= 1.0 if i and rows[i - 1][0] == x else 1.7
+        ys.append(y)
+    fig, ax = plt.subplots(1, 3, figsize=(13, 4.8), sharey=True)
+    for a, (what, lab, ttl) in zip(ax, PANELS):
+        for (x, n), y in zip(rows, ys):
+            v, lo, hi = interval(change(boot[x][n], boot[x][REF], what))
+            col = FAMILY[n[:3]][1]
+            a.plot([lo, hi], [y, y], color=col, lw=2, solid_capstyle="butt", zorder=2)
+            a.plot(v, y, "o", color=col, ms=8, mec="white", mew=1, zorder=3)
+        a.axvline(0, color=MUTED, lw=1.2, zorder=1)
+        a.set_ylim(min(ys) - 0.8, max(ys) + 0.8)
+        a.set_xlabel(lab, color=TEXT, fontsize=9)
+        a.set_title(ttl, color=TEXT, fontsize=10, loc="left")
+        style(a)
+    ax[0].set_yticks([np.mean([y for (z, _), y in zip(rows, ys) if z == x]) for x in boot],
+                     list(boot))
+    fig.legend(handles=[plt.Line2D([], [], color=FAMILY[n[:3]][1], marker="o", ms=7, lw=2,
+                                   label=n) for n in names],
+               loc="lower center", ncol=2, frameon=False, fontsize=9)
+    fig.tight_layout(rect=(0, 0.06, 1, 1))
+    fig.savefig(os.path.join(out, "tboms-srs-gain.png"), dpi=150)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default="results/tboms")
     ap.add_argument("--out", default="docs")
     ap.add_argument("--model", action="store_true", help="only the model tables")
+    ap.add_argument("--srs", action="store_true", help="only the SRS set-ups")
     a = ap.parse_args()
+    if a.srs:
+        srs_figure(srs_tables(a.dir), a.out)
+        return
     data = {}
     for label, d in SETTINGS:
         runs = load_system(os.path.join(a.dir, d))
@@ -278,7 +346,6 @@ def main():
     gain_tables(boot)
     print("\n## Cost of the errors, same UEs")
     cost_table(boot)
-    probe_table(a.dir)
 
 
 if __name__ == "__main__":

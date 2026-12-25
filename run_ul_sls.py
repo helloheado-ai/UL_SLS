@@ -74,7 +74,7 @@ def main(argv=None):
                     choices=("codebook", "noncodebook", "svd"))
     ap.add_argument("--coherence", default="full", choices=("full", "partial", "non"))
     ap.add_argument("--full-power", action="store_true")
-    ap.add_argument("--srs", default="ideal", choices=("ideal", "ls"))
+    ap.add_argument("--srs", default="ideal", choices=("ideal", "ls", "lmmse"))
     ap.add_argument("--dmrs", default="ideal", choices=("ideal", "lmmse"),
                     help="channel knowledge of the gNB's PUSCH receiver")
     ap.add_argument("--dmrs-cov", default="ideal", choices=("ideal", "sample"),

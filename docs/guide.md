@@ -16,6 +16,7 @@ OLLA from `nrsls` (NR_DL_SLS) and adds the uplink pieces.
 | `phy/dmrs.py` | DM-RS based receiver: channel estimation error, sample covariance, SINR of the combiner built from them | TS 38.214 6.2.2 |
 | `phy/precoding.py` | TPMI / rank selection, non-codebook SRI selection, SVD reference | TS 38.214 6.1.1.1-2 |
 | `engine/ul_fullbuffer.py` | the slot loop: SRS, power-aware PF, MU-MIMO pairing, gNB MMSE-IRC, MIESM, HARQ, OLLA, FTP model 3 | |
+| `engine/srs.py` | SRS frequency hopping, long-term received power, noise-aware estimate | TS 38.211 6.4.1.4 |
 | `engine/coverage.py` | coverage mode: repetition, TBoMS and 28-symbol long PUSCH for UEs below a SINR threshold | TS 38.214 6.1.2.1, TS 38.212 6.2.5 |
 
 ## The slot loop in one paragraph
@@ -62,8 +63,15 @@ of one seed differ only by the error model.
 | --- | --- | --- |
 | UE pathloss estimate | `PUSCHPowerControl(pl_error_std_db=3)`, `--pl-error 3` | one N(0, std^2) error per UE, constant over the drop, added to PL (so it enters the power times alpha) |
 | SRS channel estimate | `srs_estimation="ls"`, `--srs ls` | least squares with noise and interference at the SRS power |
+| SRS, noise-aware | `srs_estimation="lmmse"`, `--srs lmmse` | the same estimate, weighted against its noise with the UE's received power averaged over occasions (`srs_level_forget`), `engine/srs.py` |
 | DM-RS channel estimate | `dmrs_estimation="lmmse"`, `--dmrs lmmse` | per layer and frequency point, LMMSE-weighted; noise averaged over `dmrs_avg_rb` RBs (default 2) |
 | Interference covariance | `dmrs_covariance="sample"`, `--dmrs-cov sample` | sample covariance of the DM-RS residuals of each RBG, diagonal loading `dmrs_cov_loading` |
+
+For cell-edge UEs, prefer `srs_estimation="lmmse"`, a hopping SRS, or both. A
+power-limited UE that sounds the whole band in one symbol is far below the noise, and
+the raw estimate then reads noise as signal. `srs_hop_rb=4, srs_symbols=4,
+srs_repetition=1` sounds four parts of 4 RBs per occasion at full power
+(TS 38.211 6.4.1.4.3). The SRS symbols are not taken from the PUSCH resources.
 
 With a `coverage_scheme` set, coverage-mode UEs skip the DM-RS channel error of
 this table: their link abstraction (`engine/coverage.py`) already contains the

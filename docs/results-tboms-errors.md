@@ -31,10 +31,17 @@ mode. This study repeats them with the error models of
 - **Channel estimation error is not counted twice.** The engine leaves it out for
   coverage-mode UEs, and a test now guards this. The interference covariance estimate
   was missing for them and has been added; it costs them about 0.2 dB.
-- **One condition remains: the gNB has to know which UEs are at the edge.** All
-  runs above select them on an ideal SRS. With the simulator's least-squares SRS,
-  95 % of the coverage-mode grants disappear and TBoMS shows no gain (8 drops,
-  below).
+- **It also holds with an estimated SRS, if the SRS is set up for the cell edge.** The
+  runs above find the edge UEs on an ideal SRS. With an estimated one, 24 drops:
+
+  | SRS and gNB estimate | 5th pct gain of bundled TBoMS | coverage-mode grants against ideal |
+  | --- | --- | --- |
+  | ideal | +53 % (+43 to +64) | 100 % |
+  | one symbol over the whole band, raw estimate (the simulator's old model) | none, 5th pct is 0 | 5 % |
+  | 4 symbols hopping over 4-RB parts (Rel-15), noise-aware estimate | +60 % (+51 to +69) | 94 % |
+
+  So the loss of the gain with a noisy SRS came from the modelled SRS, not from a limit of
+  edge UEs. Details are [below](#with-an-estimated-srs).
 
 ## Is the channel estimation error counted twice?
 
@@ -170,36 +177,104 @@ Transmit power on 4 RBs, the typical coverage-mode grant (8 drops):
 A closed loop on received power was not run. It removes the pathloss error and so
 leads back to the first column.
 
-## SRS errors: a limit of the simulator, not yet a result
+## With an estimated SRS
 
-All runs above use an ideal SRS, as the earlier coverage studies did. The study of
-the error models used a least-squares SRS. Adding it to the 3 dB case for 8 drops, on
-the same 926 UEs:
+All runs above use an ideal SRS, as the earlier coverage studies did. The gNB needs the
+SRS to see that a UE is below -3 dB and to choose its RBGs and MCS. Switching on the
+simulator's least-squares SRS made the coverage scheme disappear, so this section asks
+whether that is a limit of edge UEs or of the model.
+
+### What went wrong
+
+The simulator had a single SRS model: one symbol over all 51 RBs, and each occasion used on
+its own, without weighing it against its noise. A power-limited UE spreads 23 dBm over the
+whole band, so the noise that remains looks like signal. Reading of one RBG for a UE at
+P_CMAX with a 4-RB grant, median (and share above the -3 dB threshold):
+
+| true SINR (dB) | whole band, raw | 4-RB hops, raw | whole band, noise-aware | 4-RB hops, noise-aware |
+| --- | --- | --- | --- | --- |
+| -14 | -6.4 (29 %) | -13.4 (0 %) | -13.1 (0 %) | -14.0 (0 %) |
+| -10 | -5.8 (32 %) | -10.4 (0 %) | -10.0 (0 %) | -10.1 (0 %) |
+| -6 | -4.6 (39 %) | -6.6 (8 %) | -6.0 (0 %) | -6.2 (0 %) |
+| -3 | -3.1 (49 %) | -3.5 (42 %) | -3.0 (45 %) | -3.3 (43 %) |
+
+The scheduler then picks the RBGs with the largest overestimates, which makes it worse.
+Two independent remedies, both now in the simulator:
+
+- **A standard SRS for the cell edge** (`srs_hop_rb`, `srs_symbols`, `srs_repetition`). NR
+  lets a UE sound a part of the band at a time and hop, with up to four symbols per slot
+  in Rel-15 (TS 38.211 6.4.1.4). Here: 4 symbols every 10 slots, each on another 4-RB
+  part, so the band is covered in about 3 occasions (16 ms). A UE at P_CMAX gets
+  11 dB more power per RE. 4 RBs is the smallest SRS bandwidth, for example C_SRS = 13 with
+  48, 24, 12 and 4 RBs.
+- **A noise-aware estimate** (`srs_estimation="lmmse"`, `engine/srs.py`). The gNB tracks the
+  UE's mean received power over occasions and weights each estimate against its noise.
+  This is gNB implementation, not specification.
+
+### Result
+
+3 dB pathloss error and DM-RS estimates as above, 24 drops, the same 2,705 UEs:
 
 | SRS | Scheme | coverage-mode grants | first-tx BLER | 5th pct (kbit/s) | 10th pct | median | below 50 kbit/s | cell (Mbit/s) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ideal | Rep x2, pos1 | 37,856 | 0.199 | 17.1 | 34.8 | 731 | 11.6 % | 46.34 |
-| ideal | TBoMS x2, pos1, bundled | 36,816 | 0.209 | 24.3 | 52.9 | 743 | 9.5 % | 46.45 |
-| least squares | Rep x2, pos1 | 1,936 | 0.659 | 0.4 | 6.0 | 508 | 16.7 % | 37.34 |
-| least squares | TBoMS x2, pos1, bundled | 1,674 | 0.751 | 0.0 | 7.0 | 509 | 16.7 % | 37.38 |
+| ideal | Rel-15 repetition | 109,022 | 0.200 | 14.9 | 33.4 | 732 | 11.9 % | 46.73 |
+| ideal | TBoMS, bundled | 106,050 | 0.211 | 22.8 | 52.7 | 726 | 9.6 % | 46.86 |
+| whole band, raw | Rel-15 repetition | 5,546 | 0.672 | 0.0 | 6.0 | 515 | 16.7 % | 37.76 |
+| whole band, raw | TBoMS, bundled | 5,028 | 0.734 | 0.0 | 6.7 | 514 | 16.6 % | 37.77 |
+| whole band, noise-aware | Rel-15 repetition | 34,170 | 0.221 | 6.3 | 44.6 | 539 | 10.6 % | 43.28 |
+| whole band, noise-aware | TBoMS, bundled | 33,456 | 0.233 | 7.7 | 50.0 | 543 | 10.0 % | 43.32 |
+| 4 hopping symbols, raw | Rel-15 repetition | 78,283 | 0.320 | 4.9 | 29.3 | 579 | 13.9 % | 42.44 |
+| 4 hopping symbols, raw | TBoMS, bundled | 73,127 | 0.353 | 5.2 | 38.6 | 580 | 11.4 % | 42.80 |
+| 4 hopping symbols, noise-aware | Rel-15 repetition | 103,785 | 0.214 | 14.0 | 28.4 | 607 | 13.3 % | 44.70 |
+| 4 hopping symbols, noise-aware | TBoMS, bundled | 99,282 | 0.238 | 22.3 | 45.9 | 613 | 10.8 % | 44.82 |
 
-An edge UE spreads its 23 dBm over the whole 51-RB SRS, and the simulator uses each
-SRS on its own. The remaining noise looks like signal: in a calculation for
-one RBG (`--model` below), a UE at -14 dB is estimated at -6 dB in the median and above
-the -3 dB threshold 29 % of the time. The scheduler then picks the RBGs with the largest
-overestimates, sends a normal one-slot PUSCH, and the coverage scheme is hardly used.
+Gain of bundled TBoMS over Rel-15 repetition:
 
-A real gNB would not decide on one wideband SRS. It would average over time, use a
-narrower SRS, or select the coverage scheme from PUSCH measurements and HARQ
-feedback. The simulator has none of these for the coverage decision. So these 8 drops
-do not say that TBoMS fails with a real SRS; they say that the gain depends on
-detecting the edge UEs, and that this part is still ideal in the model.
+| SRS | 5th pct (%) | 10th pct (%) | below 50 kbit/s (points) |
+| --- | --- | --- | --- |
+| ideal | +53 (+43 to +64) | +58 (+34 to +63) | -2.3 (-2.9 to -1.8) |
+| whole band, raw | undefined, both are 0 | +10 (-3 to +29) | -0.1 (-0.4 to +0.2) |
+| whole band, noise-aware | +23 (-1 to +57) | +12 (+5 to +21) | -0.6 (-1.0 to -0.2) |
+| 4 hopping symbols, raw | +7 (-2 to +51) | +32 (+26 to +40) | -2.6 (-3.0 to -2.1) |
+| 4 hopping symbols, noise-aware | +60 (+51 to +69) | +62 (+53 to +67) | -2.6 (-3.0 to -2.1) |
+
+![Gain by SRS set-up](tboms-srs-gain.png)
+
+- **With both changes the gain is all there**, for every scheme of the study: long PUSCH +61 %
+  (+50 to +70), bundled repetition +30 % (+22 to +37), TBoMS without bundling +16 % (+1 to
+  +26) at the 5th percentile. Bundled TBoMS and the long PUSCH stay equal (0.7 %, interval
+  contains zero) and 23 to 24 % ahead of bundled repetition.
+- **The standard SRS alone brings back the outage gain, but not the 5th percentile.** The edge
+  UEs are found again (about 70 % of the ideal number of grants), but the 5th percentile
+  stays at 5 kbit/s for both schemes, probably because raw estimates still mislead the
+  deepest UEs.
+- **The noise-aware estimate alone is not enough either.** The gNB no longer mistakes noise
+  for signal, but coverage-mode grants stay at a third of the ideal number.
+- **What an estimated SRS still costs:** 4 % of cell throughput and 16 to 17 % of the median of
+  these UEs against an ideal SRS, the same for both schemes.
+
+Six set-ups were first tried on 4 drops. Four symbols repeated over the whole band also
+worked with the noise-aware estimate, so hopping is not the only option. Four symbols
+repeated on the same part (one part per occasion, 65 ms for the band) lost about 7 % of cell
+throughput against one part per symbol, because the estimates grow old.
+
+### Limits of the SRS model
+
+- **SRS symbols are not taken from the PUSCH.** Four symbols every 10 slots are 2.9 % of the
+  uplink symbols, against 0.7 % for one, if all PUSCH stays clear of them.
+- **A 28-symbol PUSCH cannot share a slot pair with an SRS**, and a TBoMS slot would have to be
+  shortened. The model lets both overlap, which favours the long PUSCH more.
+- All UEs use the same SRS set-up. A real gNB would keep a wideband SRS for UEs near the site.
+- The hops follow a simple spread order, not the formula of the specification, and the last
+  part covers the 3 RBs that the 48-RB configuration leaves out.
+- The coverage decision still uses the SRS only, not HARQ feedback or PUSCH measurements.
 
 ## Caveats
 
 - The caveats of `results-tboms.md` still apply: 5th percentiles of 15 to 27 kbit/s from
   about 135 UEs per scheme, two slots only, and phase continuity over both slots.
 - 24 drops resolve a gain of 50 %, but not a change of that gain by 10 to 20 points.
+- The SRS runs use the 3 dB pathloss error only.
 - The pathloss error is constant in time, and 3 and 6 dB are not spec values.
 - The covariance estimate uses each RBG and slot on its own, a pessimistic receiver.
 
@@ -208,11 +283,21 @@ detecting the edge UEs, and that this part is still ideal in the model.
 ```bash
 S='Rep x2, pos1;Rep x2, pos1, bundled;TBoMS x2, pos1;TBoMS x2, pos1, bundled;Long 28, 4 DM-RS'
 E="--dmrs lmmse --dmrs-cov sample"
-# ~50 min each on 4 cores; an interrupted run goes on where it stopped
+# ~50-60 min each on 4 cores; an interrupted run goes on where it stopped
 python examples/tboms_system.py --schemes "$S" --pl-error 3 $E --work /tmp/err3 --out results/tboms/system_err3
 python examples/tboms_system.py --schemes "$S" --pl-error 6 $E --work /tmp/err6 --out results/tboms/system_err6
-python examples/tboms_system.py --schemes 'Rep x2, pos1;TBoMS x2, pos1, bundled' --drops 0-7 \
-    --pl-error 3 $E --srs ls --work /tmp/srs --out results/tboms/system_srs_probe
-python examples/tboms_errors.py --out docs    # tables and figure
-python examples/tboms_errors.py --model       # UE power, receiver and SRS errors
+# estimated SRS; the other three set-ups ran the first and fourth scheme only
+H="--srs-symbols 4 --srs-hop-rb 4 --srs-repetition 1"
+python examples/tboms_system.py --schemes "$S" --pl-error 3 $E --srs lmmse $H \
+    --work /tmp/srs1 --out results/tboms/system_srs_hop_lmmse
+S2='Rep x2, pos1;TBoMS x2, pos1, bundled'
+python examples/tboms_system.py --schemes "$S2" --pl-error 3 $E --srs ls $H \
+    --work /tmp/srs2 --out results/tboms/system_srs_hop_ls
+python examples/tboms_system.py --schemes "$S2" --pl-error 3 $E --srs lmmse \
+    --work /tmp/srs3 --out results/tboms/system_srs_lmmse
+python examples/tboms_system.py --schemes "$S2" --pl-error 3 $E --srs ls \
+    --work /tmp/srs4 --out results/tboms/system_srs_ls
+python examples/tboms_errors.py --out docs          # tables and figure
+python examples/tboms_errors.py --srs --out docs    # the same for the SRS set-ups
+python examples/tboms_errors.py --model             # UE power, receiver and SRS errors
 ```
