@@ -88,13 +88,14 @@ def load_system(d):
         cov = np.zeros(t.shape, bool)
         for i, x in enumerate(r["drops"]):
             cov[i, x["coverage_ue"]] = True
-        w = np.array([x["coverage_tx"] for x in r["drops"]], float)
-        w /= w.sum()
+        tx = np.array([x["coverage_tx"] for x in r["drops"]], float)
+        w = tx / tx.sum()
         g = {k: float(np.dot(w, [x[k] for x in r["drops"]])) for k in
              ("coverage_bler_first", "coverage_residual", "coverage_mean_tbs",
               "coverage_mean_rbs")}
         cell = np.array([x["cell_se"] * x["bandwidth_hz"] / 1e6 for x in r["drops"]])
-        out[r["scheme"]] = dict(t=t, cov=cov, cell=cell, **g)
+        out[r["scheme"]] = dict(t=t, cov=cov, cell=cell, tx=tx, bler=np.array(
+            [x["coverage_bler_first"] for x in r["drops"]]), **g)
     return {n: out[n] for n in ORDER if n in out}
 
 

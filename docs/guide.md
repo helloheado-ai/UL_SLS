@@ -16,6 +16,7 @@ OLLA from `nrsls` (NR_DL_SLS) and adds the uplink pieces.
 | `phy/dmrs.py` | DM-RS based receiver: channel estimation error, sample covariance, SINR of the combiner built from them | TS 38.214 6.2.2 |
 | `phy/precoding.py` | TPMI / rank selection, non-codebook SRI selection, SVD reference | TS 38.214 6.1.1.1-2 |
 | `engine/ul_fullbuffer.py` | the slot loop: SRS, power-aware PF, MU-MIMO pairing, gNB MMSE-IRC, MIESM, HARQ, OLLA, FTP model 3 | |
+| `engine/coverage.py` | coverage mode: repetition, TBoMS and 28-symbol long PUSCH for UEs below a SINR threshold | TS 38.214 6.1.2.1, TS 38.212 6.2.5 |
 
 ## The slot loop in one paragraph
 
@@ -63,6 +64,11 @@ of one seed differ only by the error model.
 | SRS channel estimate | `srs_estimation="ls"`, `--srs ls` | least squares with noise and interference at the SRS power |
 | DM-RS channel estimate | `dmrs_estimation="lmmse"`, `--dmrs lmmse` | per layer and frequency point, LMMSE-weighted; noise averaged over `dmrs_avg_rb` RBs (default 2) |
 | Interference covariance | `dmrs_covariance="sample"`, `--dmrs-cov sample` | sample covariance of the DM-RS residuals of each RBG, diagonal loading `dmrs_cov_loading` |
+
+With a `coverage_scheme` set, coverage-mode UEs skip the DM-RS channel error of
+this table: their link abstraction (`engine/coverage.py`) already contains the
+error of the scheme's own DM-RS pattern. The covariance estimate applies to them,
+with the DM-RS symbols the scheme has in each slot. The other UEs get both.
 
 ## Command line
 

@@ -2,7 +2,7 @@
 TBoMS and the long PUSCH survive estimation errors?
 
     python examples/tboms_errors.py --out docs
-    python examples/tboms_errors.py --model      # why: UE power and receiver losses
+    python examples/tboms_errors.py --model      # why: UE power, receiver and SRS errors
 
 Every setting holds the same schemes on the same drops, so a gain is paired over
 schemes and a change of a gain is paired over settings as well: the bootstrap
@@ -106,6 +106,29 @@ def cost_table(boot):
                     fmt(interval(change(r, boot[base][n], w))) for w, _ in KPIS) + " |")
 
 
+def probe_table(dirname, base="no errors", err="3 dB + DM-RS"):
+    """The least-squares SRS probe against the error runs without it, on the
+    probe's drops and on one set of UEs."""
+    probe = load_system(os.path.join(dirname, "system_srs_probe"))
+    if not probe:
+        return
+    sets = {x: load_system(os.path.join(dirname, d)) for x, d in SETTINGS if x in (base, err)}
+    nd = next(iter(probe.values()))["t"].shape[0]
+    mask = sets[base][REF]["cov"][:nd]
+    print(f"\n## Least-squares SRS on top, {nd} drops, the same {int(mask.sum())} UEs\n")
+    print("| SRS | Scheme | coverage-mode grants | first-tx BLER | 5th pct (kbit/s) | 10th pct | "
+          "median | below 50 kbit/s | cell (Mbit/s) |")
+    print("| --- | --- |" + " --- |" * 7)
+    for label, runs in (("ideal", sets[err]), ("least squares", probe)):
+        for n in probe:
+            r = runs[n]
+            w = r["tx"][:nd]
+            x = r["t"][:nd][mask]
+            print(f"| {label} | {n} | {w.sum():.0f} | {np.dot(w, r['bler'][:nd]) / w.sum():.3f} | "
+                  + " | ".join(f"{v:.1f}" for v in np.percentile(x, (5, 10, 50)))
+                  + f" | {100 * np.mean(x < 50):.1f} % | {r['cell'][:nd].mean():.2f} |")
+
+
 # --- why: where the errors can reach a coverage-mode UE ----------------------------
 
 def power_table(ref, n_rb=4, drops=8):
@@ -168,6 +191,26 @@ def receiver_table(n=4000, n_rx=4, n_rb=4):
             + [10 * np.log10(np.mean(ideal) / np.mean(v)) for v in (ce, cov)]) + " |")
 
 
+def srs_table(n=100000, n_rx=4, n_rb=4, srs_rb=51, comb=4, rb_step=2):
+    """SINR on one RBG that the gNB reads from one least-squares SRS of a UE at
+    P_CMAX, as in the slot loop: noise bias removed, clipped at zero."""
+    rng = np.random.default_rng(0)
+
+    def cn(shape):
+        return (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)) / np.sqrt(2)
+
+    # error variance per channel point, PUSCH power per RE on n_rb RBs = 1
+    var = 1 / (12 * n_rb / (srs_rb * 12 / comb) * 12 / comb * rb_step)
+    print(f"\nLeast-squares SRS over {srs_rb} RBs, grant of {n_rb} RBs\n")
+    print("| true SINR (dB) | median estimate (dB) | above -3 dB |\n| --- | --- | --- |")
+    for s_db in (-14, -10, -6, -3):
+        g = np.sqrt(10 ** (s_db / 10) / n_rx) * np.repeat(cn((n, 1, n_rx)), 4 // rb_step, 1)
+        p = np.sum(np.abs(g + np.sqrt(var) * cn(g.shape)) ** 2, axis=-1) - n_rx * var
+        eff = 2 ** np.log2(1 + np.maximum(p, 0)).mean(axis=-1) - 1
+        print(f"| {s_db} | {10 * np.log10(np.median(eff)):.1f} | "
+              f"{100 * np.mean(eff > 10 ** -0.3):.0f} % |")
+
+
 def figure(boot, out):
     panels = (("5", "change against Rel-15 repetition (%)", "5th-percentile throughput"),
               ("10", "change against Rel-15 repetition (%)", "10th-percentile throughput"),
@@ -179,6 +222,8 @@ def figure(boot, out):
     ticks, labels = [], []
     for i, n in enumerate(SCHEMES):
         top = -i * step
+        ticks.append(top + 0.9)
+        labels.append(n)
         for j, (label, runs) in enumerate(boot.items()):
             y = top - j
             ticks.append(y)
@@ -188,15 +233,16 @@ def figure(boot, out):
                 col = FAMILY[n[:3]][1]
                 a.plot([lo, hi], [y, y], color=col, lw=2, solid_capstyle="butt", zorder=2)
                 a.plot(v, y, marks[j], color=col, ms=8, mec="white", mew=1, zorder=3)
-        ax[0].text(0, top + 0.62, n, transform=ax[0].get_yaxis_transform(), color=TEXT,
-                   fontsize=9.5, fontweight="bold", va="center", ha="left", zorder=4)
     for a, (_, lab, ttl) in zip(ax, panels):
         a.axvline(0, color=MUTED, lw=1.2, zorder=1)
-        a.set_ylim(-(len(SCHEMES) * step) + 1.0, 1.2)
+        a.set_ylim(-(len(SCHEMES) * step) + 1.0, 1.4)
         a.set_xlabel(lab, color=TEXT, fontsize=9)
         a.set_title(ttl, color=TEXT, fontsize=10, loc="left")
         style(a)
     ax[0].set_yticks(ticks, labels)
+    for t in ax[0].get_yticklabels():
+        if t.get_text() in SCHEMES:
+            t.set_fontweight("bold")
     legend(fig)
     fig.tight_layout(rect=(0, 0.05, 1, 1))
     fig.savefig(os.path.join(out, "tboms-errors-gain.png"), dpi=150)
@@ -206,7 +252,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default="results/tboms")
     ap.add_argument("--out", default="docs")
-    ap.add_argument("--model", action="store_true", help="only the two model tables")
+    ap.add_argument("--model", action="store_true", help="only the model tables")
     a = ap.parse_args()
     data = {}
     for label, d in SETTINGS:
@@ -216,6 +262,7 @@ def main():
     if a.model:
         power_table(data["no errors"][REF])
         receiver_table()
+        srs_table()
         return
     print("drops", {x: r[REF]["t"].shape[0] for x, r in data.items()})
     print("\n## Coverage-mode UEs of each run")
@@ -231,6 +278,7 @@ def main():
     gain_tables(boot)
     print("\n## Cost of the errors, same UEs")
     cost_table(boot)
+    probe_table(a.dir)
 
 
 if __name__ == "__main__":

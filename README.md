@@ -41,7 +41,9 @@ For one seed, the uplink and downlink simulators see the same drop.
   system simulator's slot loop (coverage mode for UEs below -3 dB); see
   [`docs/results-long-pusch.md`](docs/results-long-pusch.md), and
   [`docs/results-tboms.md`](docs/results-tboms.md) for Rel-17 TBoMS, which with
-  DM-RS bundling performs like the long PUSCH. Install with
+  DM-RS bundling performs like the long PUSCH. Both keep their cell-edge gain
+  with pathloss and DM-RS estimation errors, see
+  [`docs/results-tboms-errors.md`](docs/results-tboms-errors.md). Install with
   `pip install -e ".[lls]"`.
 
 - **M7 (realistic power control and receiver):** switchable UE pathloss

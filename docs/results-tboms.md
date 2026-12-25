@@ -4,7 +4,9 @@ Study date 2026-12-24. Question: what does Rel-17 TBoMS (one TB over multiple
 slots) give a power-limited cell-edge UE, and does a 28-symbol long PUSCH still
 add anything over it? This extends
 [`results-long-pusch.md`](results-long-pusch.md) with TBoMS and with 24 drops
-instead of 8 at system level.
+instead of 8 at system level. The system runs here use an exact pathloss and an ideal
+receiver outside coverage mode; [`results-tboms-errors.md`](results-tboms-errors.md)
+repeats them with estimation errors, and the gains hold.
 
 ## Bottom line
 
