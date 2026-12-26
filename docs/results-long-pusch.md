@@ -172,8 +172,8 @@ Reading:
 - **Coding.** The NR LDPC extension parity bits each sit on their own check
   row. Sending parity columns 25 Zc onward (RV 2) instead of the ones that
   directly follow RV 0 therefore costs almost nothing while both slots
-  together still fit in the mother code. At MCS 9 one slot sends 2,880 bits
-  of a 10,400-bit buffer. RV 0 plus RV 2 leave a 2,320-bit gap of
+  together still fill the whole circular buffer. At MCS 9 one slot sends
+  2,880 bits of a 10,400-bit buffer. RV 0 plus RV 2 leave a 2,320-bit gap of
   low-degree parity that a contiguous long codeword uses, and that costs
   repetition 0.28 dB.
 - **Chase vs incremental redundancy.** The chase loss grows with the

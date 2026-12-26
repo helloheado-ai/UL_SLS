@@ -230,7 +230,7 @@ Two independent remedies, both now in the simulator:
 | whole band, noise-aware | TBoMS, bundled | 33,456 | 0.233 | 7.7 | 50.0 | 543 | 10.0 % | 43.32 |
 | 4 hopping symbols, raw | Rel-15 repetition | 78,283 | 0.320 | 4.9 | 29.3 | 579 | 13.9 % | 42.44 |
 | 4 hopping symbols, raw | TBoMS, bundled | 73,127 | 0.353 | 5.2 | 38.6 | 580 | 11.4 % | 42.80 |
-| 4 hopping symbols, noise-aware | Rel-15 repetition | 103,785 | 0.214 | 14.0 | 28.4 | 607 | 13.3 % | 44.70 |
+| 4 hopping symbols, noise-aware | Rel-15 repetition | 103,785 | 0.214 | 14.0 | 28.4 | 606 | 13.3 % | 44.70 |
 | 4 hopping symbols, noise-aware | TBoMS, bundled | 99,282 | 0.238 | 22.3 | 45.9 | 613 | 10.8 % | 44.82 |
 
 Gain of bundled TBoMS over Rel-15 repetition:
@@ -285,10 +285,12 @@ scheme loses the same. `srs_cost` now models it, and the runs above are repeated
   The 10 UEs of an average cell, each on other 4 RBs, fill up to 40 of the 51 RBs of a
   symbol with SRS, so no PUSCH of any cell uses these 4 symbols. 10 symbols are left, with
   DM-RS at symbols 2 and 9.
-- **One symbol allocation for all slots.** Repetition uses
-  [the same symbols in each slot](https://patents.justia.com/patent/11659576) (TS 38.214
-  6.1.2.1). TBoMS is taken to follow the same rule; the Rel-17 text could not be opened here,
-  and the runs without the rule cover the other case. If one slot has SRS, both slots are 10
+- **One symbol allocation for all slots.** For repetition and for TBoMS, "the same symbol
+  allocation is applied across the N·K slots"
+  ([TS 38.214 6.1.2.1](https://itecspec.com/3gpp/38.214/s/6.1.2.1), read in a copy of V19.3.0,
+  not in a Rel-17 edition; N slots per TB, K repetitions). TBoMS has its own paragraphs for
+  this, for paired and for unpaired spectrum. A slot is left out of the N·K slots for downlink
+  symbols or an SS/PBCH block, not for SRS. If one slot has SRS, both slots are therefore 10
   symbols long, and 4 symbols of the other slot stay empty.
 - **SRS between the two slots ends the bundling.** A gap of up to 13 symbols keeps the phase
   continuity, but
@@ -326,13 +328,14 @@ Loss in required SNR at 10 % BLER for a fixed transport block, against full slot
   than Rel-15 repetition (within 0.03 dB); with the SRS after the second slot it keeps 0.15 to
   0.22 dB.
 - The link abstraction of the system runs overstates the loss of the shortened formats by up
-  to 0.2 dB against the decoder, for all schemes alike within 0.1 dB.
+  to 0.2 dB against the decoder. The overstatement differs by up to 0.15 dB between the
+  schemes and is smallest for Rel-15 repetition when the SRS lies between the slots.
 
 ### Result
 
 3 dB pathloss error, DM-RS estimates, hopping SRS with the noise-aware estimate, 24 drops, the
 same 2,705 UEs. "Only the SRS slot shortened" lifts the NR rule of one allocation for both slots. It
-shows what the rule costs, and does not change the long PUSCH.
+shows what the rule costs, is not an NR option, and does not change the long PUSCH.
 
 | SRS cost | Scheme | bits per grant | 5th pct (kbit/s) | 10th pct | median | below 50 kbit/s | cell (Mbit/s) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -394,6 +397,8 @@ Gain over Rel-15 repetition:
 - The 4 empty symbols of the slot without SRS are not given to other UEs, and their lower
   interference is not counted.
 - No symbols are lost to switching between PUSCH and SRS.
+- The noise on the SRS is still drawn from the average PUSCH interference of the cell. No PUSCH
+  is sent in these symbols any more, so the SRS of other cells would interfere instead.
 - One SRS density was run: 4 symbols every 10 slots.
 
 ## Caveats
