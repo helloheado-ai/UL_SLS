@@ -98,11 +98,13 @@ better):
 
 Reading:
 
-- **Coding.** TBoMS and repetition carry the same information when both slots
-  together fit into the mother code (rate 0.2 for these block sizes): RV 0 plus
-  RV 2 already is incremental redundancy. The difference is within 0.03 dB at
-  per-slot rates 0.19 and 0.37. At 0.66, repetition leaves a gap in the
-  circular buffer and TBoMS does not, which is worth 0.13-0.22 dB.
+- **Coding.** TBoMS and repetition send the same coded bits when the two slots
+  together read the whole circular buffer, that is, when the rate over both
+  slots is at or below the mother code rate (0.2 for these block sizes): RV 0
+  plus RV 2 already is incremental redundancy. This is the case at per-slot
+  rates 0.19 and 0.37, and the difference there is within 0.03 dB. At 0.66 the
+  two slots hold only 56 % of the buffer. Repetition then leaves a gap in it and
+  TBoMS reads on without one, which is worth 0.13-0.22 dB.
 - **Joint channel estimation.** Bundling is worth 0.14-0.27 dB for TBoMS, as it
   is for repetition. TBoMS without bundling does not get it.
 - **Interleaver.** Interleaving over 28 symbols instead of per slot changes
@@ -327,8 +329,11 @@ of about 0.2 dB; the pos0 bundled formats lose about 0.1 dB in the same way.
 - The 5th percentile is 6-24 kbit/s and rests on about 135 UEs per scheme.
   Quote the intervals, not the point values.
 - The slot-by-slot rate matching was checked against the text of TS 38.212
-  V17.4.0. The TBS rule (N_info scaled by the number of slots, TS 38.214 6.1.4.2)
-  is implemented from knowledge of the specification, without the text at hand.
+  V17.4.0. The TBS rule was checked against
+  [TS 38.214 6.1.4.2](https://itecspec.com/3gpp/38.214/s/6.1.4.2) in a copy of
+  V19.3.0, not in a Rel-17 edition: N_RE = N min(156, N'_RE) n_PRB for N slots.
+  The formats here have at most 156 data REs per RB and slot, so the cap never
+  acts and the sum over both slots is the same.
 
 ## Reproduce
 
